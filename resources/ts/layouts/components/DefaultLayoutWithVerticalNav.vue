@@ -1,5 +1,5 @@
 <script lang="ts" setup>
-import { computed, onMounted } from 'vue'
+import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useWindowSize } from '@vueuse/core'
 
@@ -35,10 +35,33 @@ const { width: windowWidth } = useWindowSize()
 
 /*
 |--------------------------------------------------------------------------
-| Key untuk memaksa komponen navigation render ulang ketika menu berubah
+| Dahulu di sini ada navigationRenderKey, dan ia yang me-refresh halaman
+|--------------------------------------------------------------------------
+| Isinya JSON.stringify(navItems), dipasang sebagai :key pada
+| VerticalNavLayout "untuk memaksa navigation render ulang ketika menu
+| berubah".
+|
+| Yang dipaksa render ulang ternyata BUKAN hanya menunya. VerticalNavLayout
+| membungkus sidebar, navbar, DAN <RouterView> -- seluruh isi halaman. Mengubah
+| :key sebuah komponen berarti membongkar dan memasang ulang komponen itu
+| beserta segala isinya, jadi setiap kali teks JSON-nya berubah, HALAMAN YANG
+| SEDANG DIBUKA ikut dibongkar: onMounted berjalan lagi, saringan kembali ke
+| nilai awal, daftar dimuat ulang dari halaman pertama, dan gulungan melompat
+| ke atas.
+|
+| Angka badge ikut masuk ke dalam teks JSON itu. Jadi menyetujui satu dokumen
+| -- yang menurunkan badge dari 1 ke 0 -- membongkar seluruh halaman. Itulah
+| yang selama ini terbaca sebagai "halamannya ter-refresh sesudah approve",
+| dan ia terjadi di SETIAP modul yang menyegarkan badge-nya, bukan hanya
+| Petty Cash.
+|
+| Kuncinya pun tidak diperlukan: navItems adalah prop yang reaktif, dan
+| VerticalNav sudah menggambar ulang daftarnya sendiri lewat computed
+| safeNavItems begitu prop itu berubah. Yang dipaksakan kunci ini adalah
+| pekerjaan yang memang sudah dikerjakan Vue -- dengan ongkos membongkar
+| seluruh halaman.
 |--------------------------------------------------------------------------
 */
-const navigationRenderKey = computed(() => JSON.stringify(navItems.value))
 
 onMounted(async () => {
   /*
@@ -69,10 +92,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <VerticalNavLayout
-    :key="navigationRenderKey"
-    :nav-items="navItems"
-  >
+  <VerticalNavLayout :nav-items="navItems">
     <!-- 👉 navbar -->
     <template #navbar="{ toggleVerticalOverlayNavActive }">
       <div class="d-flex h-100 align-center">

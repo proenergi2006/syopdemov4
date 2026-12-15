@@ -850,12 +850,12 @@ const canDeleteGR = computed(() => {
                     cols="12"
                     md="6"
                   >
-                    <VTextField
+                    <AppDateTimePicker
                       v-model="form.tgl_terima"
                       label="Tanggal Terima"
-                      type="date"
                       density="comfortable"
                       variant="outlined"
+                      :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                     />
                   </VCol>
 

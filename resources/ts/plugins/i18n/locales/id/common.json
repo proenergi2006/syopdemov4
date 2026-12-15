@@ -22,6 +22,7 @@
     "alert": {
         "success": "Berhasil",
         "error": "Gagal",
+    "uncertain": "Belum pasti",
         "errorGeneric": "Terjadi kesalahan.",
         "warning": "Peringatan",
         "processing": "Memproses...",
@@ -55,7 +56,8 @@
     },
     "httpStatus": {
         "noConnection": "Tidak dapat terhubung ke server.",
-        "uploadTimeout": "Pengiriman melebihi batas waktu sebelum seluruh lampiran selesai diunggah, sehingga dokumen TIDAK tersimpan. Kurangi atau perkecil lampirannya, lalu coba lagi.",
+        "uploadTimeout": "Pengiriman lampiran melebihi batas waktu, sehingga jawaban server tidak sampai dan hasilnya belum pasti. Muat ulang halaman untuk memeriksa sebelum mengirim ulang; bila memang belum tersimpan, kurangi atau perkecil lampirannya.",
+    "requestTimeout": "Permintaan melebihi batas waktu, sehingga jawaban server tidak sampai dan hasilnya belum pasti -- bisa jadi sudah diproses. Muat ulang halaman untuk memeriksa sebelum mencoba lagi.",
         "badRequest": "Permintaan tidak valid.",
         "sessionExpired": "Sesi Anda telah berakhir. Silakan login kembali.",
         "forbidden": "Anda tidak memiliki akses.",
@@ -74,6 +76,16 @@
         "7": "Minggu"
     },
     "and": "dan",
+    "list": {
+        "refreshedAt": "Diperbarui {time}",
+        "refreshStale": "Gagal disegarkan — angka di bawah per {time}"
+    },
+    "decision": {
+        "approve": "Setujui",
+        "reject": "Tolak",
+        "receive": "Terima",
+        "cancel": "Batalkan"
+    },
     "revision": {
         "badge": "Revisi ke-{n}",
         "returnedStatus": "Butuh Revisi",

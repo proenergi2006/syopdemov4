@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import axios from '@axios'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 interface Volume {
   id: number
@@ -200,6 +201,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && form.value.id) {
       await axios.put(`/master/volume/${form.value.id}`, payload)
       notify('Volume Angkut berhasil diperbarui', 'success')
@@ -229,6 +232,8 @@ const save = async () => {
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   }
   finally {
+    closeAlert()
+
     isSaving.value = false
     formLoading.value = false
   }
@@ -240,6 +245,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/volume/${deleteTarget.value.id}`)
     notify(`Volume "${deleteTarget.value.volume_angkut}" berhasil dihapus`, 'success')
     closeDelete()
@@ -252,6 +259,8 @@ const confirmDelete = async () => {
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   }
   finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

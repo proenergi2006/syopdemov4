@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, onMounted, ref, watch } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type TransportirOpt = { id: number; nama_transportir: string }
 
@@ -195,6 +196,8 @@ async function save() {
 
   isSaving.value = true
   try {
+    showLoadingAlert()
+
     const fd = new FormData()
     fd.append('id_transportir', String(form.value.id_transportir))
     fd.append('nomor_plat', form.value.nomor_plat)
@@ -219,6 +222,8 @@ async function save() {
   } catch (e) {
     console.error('save error', e)
   } finally {
+    closeAlert()
+
     isSaving.value = false
   }
 }
@@ -226,10 +231,14 @@ async function save() {
 async function removeRow(r: MobilRow) {
   if (!confirm(`Hapus mobil ${r.nomor_plat}?`)) return
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/transportir-mobil/${r.id_master}`)
     await fetchList()
   } catch (e) {
     console.error('delete error', e)
+  } finally {
+    closeAlert()
   }
 }
 

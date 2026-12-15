@@ -1269,7 +1269,7 @@ onMounted(async () => {
                     v-model="form.tanggal_pr"
                     :label="t('purchaseRequest.create.fields.tanggalPr')"
                     :placeholder="t('purchaseRequest.create.placeholders.tanggalPr')"
-                    :config="{ dateFormat: 'Y-m-d' }"
+                    :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                     :error="isSubmitted && !form.tanggal_pr"
                     :error-messages="isSubmitted && !form.tanggal_pr ? [t('purchaseRequest.create.validation.tanggalPr')] : []"
                   />

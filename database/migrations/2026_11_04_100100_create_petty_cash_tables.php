@@ -19,15 +19,19 @@ use Illuminate\Support\Facades\Schema;
 |
 | Siklusnya:
 |
-|   DRAFT -> IN PROGRESS -> APPROVED -> DISBURSED
+|   DRAFT -> IN PROGRESS -> APPROVED -> RECEIVED
 |                                 \
-|                                  -> CANCELLED   (hanya sebelum dicairkan)
+|                                  -> CANCELLED   (hanya sebelum uang diambil)
 |
-| PLAFON TERPOTONG SAAT DICAIRKAN, bukan saat disetujui penuh. Persetujuan
-| adalah izin untuk mengeluarkan uang; yang mengurangi kas adalah uangnya
-| benar-benar keluar. Di saat itu pula claim-claim di dalamnya menjadi PAID --
-| satu kejadian, satu transaksi, tidak ada keadaan di mana plafon sudah
+| SALDO TERPOTONG SAAT UANGNYA DITERIMA, bukan saat disetujui penuh.
+| Persetujuan adalah izin untuk mengeluarkan uang; yang mengurangi kas adalah
+| uangnya benar-benar keluar. Di saat itu pula claim-claim di dalamnya menjadi
+| PAID -- satu kejadian, satu transaksi, tidak ada keadaan di mana saldo sudah
 | terpotong tetapi claim-nya belum terbayar.
+|
+| (Kolom disbursed_* berganti nama menjadi received_* pada migrasi
+| 2026_12_01_090000; yang di bawah ini sengaja dibiarkan apa adanya supaya
+| migrasi ini tetap menggambarkan keadaan saat ia dijalankan.)
 |
 | Nominalnya dibekukan per claim saat formulir dibuat. Claim yang sudah
 | diterima memang tidak berubah nominal lagi, tetapi membekukannya membuat
@@ -43,10 +47,12 @@ return new class extends Migration
             $table->id();
 
             /*
-            | Format : PTC/{cabang}/{department}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
-            | Contoh : PTC/SLW/FIN/26/XI/004
+            | Nomor dokumennya, lengkap dengan nomor sementara selama draft.
             |
-            | Mengikuti pola CLM dan FPU, termasuk nomor sementara selama draft.
+            | Susunannya TIDAK ditulis ulang di sini: ia sudah pernah berubah
+            | sekali, dan keterangan yang mengulangnya di tempat kedua pasti
+            | tertinggal pada perubahan berikutnya. Yang menentukan ada di
+            | PettyCashNumberService, dan hanya di sana.
             */
             $table->string('petty_cash_number')->unique();
 

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios'
 import { computed, ref, watch } from 'vue'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Pbbkb = {
   id: number
@@ -178,6 +179,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && form.value.id) {
       await axios.put(`/master/pbbkb/${form.value.id}`, payload)
       notify('Pbbkb berhasil diperbarui', 'success')
@@ -202,6 +205,8 @@ const save = async () => {
 
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   } finally {
+    closeAlert()
+
     isSaving.value = false
     formLoading.value = false
   }
@@ -212,6 +217,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/pbbkb/${deleteTarget.value.id}`)
     notify(`Pbbbkb "${deleteTarget.value.nilai_pbbkb}" berhasil dihapus`, 'success')
     closeDelete()
@@ -221,6 +228,8 @@ const confirmDelete = async () => {
     console.error('[Pbbkb] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

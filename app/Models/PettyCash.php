@@ -2,28 +2,36 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasRevisions;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Crypt;
 
 /*
 |--------------------------------------------------------------------------
 | Petty Cash
 |--------------------------------------------------------------------------
-| Formulir ADH untuk membayar beberapa claim kecil sekaligus dari kas kecil
-| cabangnya. Isinya bukan rincian yang diketik, melainkan claim-claim yang
-| sudah disetujui dan sudah diterima.
+| Formulir yang dibuat PEMOHON atas claim-claim miliknya sendiri, untuk
+| mengambil uangnya dari kas kecil cabang. Isinya bukan rincian yang diketik,
+| melainkan claim-claim miliknya yang sudah disetujui dan sudah diterima.
 |
-| DISBURSED dipisahkan dari APPROVED dengan alasan yang sama seperti pada FPU:
-| persetujuan adalah izin, pencairan adalah uangnya benar-benar keluar. Dan di
-| sini pemisahan itu punya akibat tambahan -- plafon baru terpotong saat
-| dicairkan, bukan saat disetujui.
+| RECEIVED dipisahkan dari APPROVED dengan alasan yang sama seperti pada FPU:
+| persetujuan adalah izin, penerimaan uang adalah uangnya benar-benar keluar
+| dari kas. Dan di sini pemisahan itu punya akibat tambahan -- SALDO KAS KECIL
+| BARU TERPOTONG SAAT PEMOHON MENYATAKAN UANGNYA DITERIMA, bukan saat
+| disetujui.
+|
+| Yang menekan tombolnya pemohon itu sendiri, bukan pemegang kas kecil. Itu
+| bukan kelonggaran: uang tunai berpindah tangan di cabang tanpa melewati
+| sistem, dan satu-satunya orang yang bisa menyatakan ia sudah menerimanya
+| adalah orang yang menerimanya. Pertanggungjawabannya pun jatuh ke sana.
 |--------------------------------------------------------------------------
 */
 class PettyCash extends Model
 {
-    use HasFactory, SoftDeletes;
+    use HasFactory, HasRevisions, SoftDeletes;
 
     protected $table = 'petty_cashes';
 
@@ -37,8 +45,10 @@ class PettyCash extends Model
         'total_amount',
         'notes',
         'status',
+        'revision_count',
 
         'created_by',
+        'claim_requester_id',
         'updated_by',
 
         'submitted_by',
@@ -59,9 +69,9 @@ class PettyCash extends Model
         'cancelled_at',
         'cancellation_notes',
 
-        'disbursed_by',
-        'disbursed_at',
-        'disbursement_notes',
+        'received_by',
+        'received_at',
+        'receipt_notes',
     ];
 
     protected $casts = [
@@ -75,15 +85,72 @@ class PettyCash extends Model
         'final_approved_at' => 'datetime',
         'rejected_at' => 'datetime',
         'cancelled_at' => 'datetime',
-        'disbursed_at' => 'datetime',
+        'received_at' => 'datetime',
+        'revision_count' => 'integer',
     ];
 
     public const STATUS_DRAFT = 'DRAFT';
     public const STATUS_IN_PROGRESS = 'IN PROGRESS';
     public const STATUS_APPROVED = 'APPROVED';
-    public const STATUS_DISBURSED = 'DISBURSED';
+    public const STATUS_RECEIVED = 'RECEIVED';
     public const STATUS_REJECTED = 'REJECTED';
     public const STATUS_CANCELLED = 'CANCELLED';
+
+    /*
+    | Dikembalikan approver untuk diperbaiki pemohonnya. Nilainya sama persis
+    | dengan FPU, Claim, Realisasi, dan Perdin -- DocumentRevisionService
+    | menulis status ini lewat konstanta modelnya, dan satu modul yang
+    | mengejanya lain akan tersimpan dengan status yang tidak dikenali
+    | saringan status mana pun.
+    */
+    public const STATUS_NEED_REVISION = 'NEED REVISION';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Yang ikut dipotret saat dikembalikan
+    |--------------------------------------------------------------------------
+    | Bawaan trait-nya ['items', 'attachments']. Petty cash tidak punya item:
+    | isinya DAFTAR CLAIM, dan itulah satu-satunya yang benar-benar diketik
+    | pemohon di sini -- perihal dan tanggal ada di header.
+    |
+    | activeClaimLinks, bukan claimLinks: tautan yang sudah dilepas bukan lagi
+    | isi dokumennya, dan memotretnya akan membuat daftar perubahan revisi
+    | memuat claim yang justru sengaja dikeluarkan pada putaran sebelumnya.
+    |--------------------------------------------------------------------------
+    */
+    public function revisionSnapshotRelations(): array
+    {
+        return ['activeClaimLinks', 'attachments'];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Apa yang mengenali satu baris claim
+    |--------------------------------------------------------------------------
+    | claim_id, BUKAN kunci utama barisnya.
+    |
+    | syncClaims() menulis ulang seluruh tautannya setiap kali dokumennya
+    | disimpan, jadi id baris pivotnya berganti pada setiap penyimpanan.
+    | Memasangkan potret menurut id itu membuat dokumen yang hanya ditambahi
+    | satu claim terbaca sebagai "seluruh claim dihapus, seluruh claim
+    | ditambah" -- daftar perubahan yang benar secara teknis dan tidak
+    | menjawab satu pun pertanyaan approver yang membacanya.
+    |
+    | claim_id tetap sama selama claim-nya sama, dan itulah yang dicari
+    | pembacanya: claim mana yang masuk, mana yang keluar, mana yang
+    | nominalnya bergeser.
+    |--------------------------------------------------------------------------
+    */
+    public function revisionSnapshotRowKey(string $relasi): ?string
+    {
+        /*
+        | Relasi lain tetap dikenali kunci utamanya, sama seperti bawaan
+        | trait-nya. Ditulis ulang di sini, bukan dipanggil lewat parent::,
+        | sebab yang ditimpa adalah method dari trait -- bukan dari induk
+        | kelas, dan parent:: di situ menunjuk ke Model yang tidak memilikinya.
+        */
+        return $relasi === 'activeClaimLinks' ? 'claim_id' : $this->getKeyName();
+    }
 
     /*
     |--------------------------------------------------------------------------
@@ -122,6 +189,46 @@ class PettyCash extends Model
     public function activeClaimLinks()
     {
         return $this->claimLinks()->whereNull('released_at');
+    }
+
+    /**
+     * Kapan dokumennya ditutup, atau null bila masih berjalan.
+     *
+     * Ditolak dan dibatalkan diperlakukan sama persis: keduanya menghentikan
+     * dokumennya dan melepas claim-claimnya, dan tidak ada satu pun pembaca
+     * yang perlu membedakan keduanya.
+     */
+    public function closedAt(): ?Carbon
+    {
+        return $this->rejected_at ?? $this->cancelled_at;
+    }
+
+    /**
+     * Tautan claim yang MENYUSUN dokumen ini, siap ditampilkan.
+     *
+     * Pada dokumen yang masih berjalan: yang belum dilepas, sama seperti
+     * activeClaimLinks. Pada dokumen yang sudah ditutup: ditambah yang
+     * dilepas OLEH penutupan itu -- yaitu isinya sesaat sebelum berhenti.
+     *
+     * Yang dilepas lebih awal, sewaktu dokumennya disunting, tetap di luar:
+     * claim yang dicoret dari pilihan memang bukan bagian dari dokumennya.
+     *
+     * Dipakai layar dan cetakan, BUKAN perhitungan. Yang memotong plafon dan
+     * menjumlah nominal tetap activeClaimLinks -- claim yang sudah dilepas
+     * tidak boleh ikut membebani kas kecil mana pun.
+     */
+    public function displayClaimLinks()
+    {
+        return $this->claimLinks()->where(function ($q): void {
+            $q->whereNull('petty_cash_claims.released_at')
+                ->orWhereRaw(
+                    'petty_cash_claims.released_at >= ('
+                    . 'select coalesce(induk.rejected_at, induk.cancelled_at) '
+                    . 'from petty_cashes induk '
+                    . 'where induk.id = petty_cash_claims.petty_cash_id'
+                    . ')',
+                );
+        });
     }
 
     public function claims()
@@ -181,13 +288,158 @@ class PettyCash extends Model
         return $this->belongsTo(User::class, 'cancelled_by');
     }
 
-    public function disburser()
+    /**
+     * Pemohon claim-claim di dalamnya.
+     *
+     * BERBEDA dari creator() sejak PIC boleh mewakilkan: yang membuat dokumen
+     * bisa ADH, sementara uangnya milik orang lain. Satu formulir hanya boleh
+     * memuat claim SATU pemohon, jadi kolom ini selalu punya jawaban tunggal
+     * -- lihat PettyCashService::syncClaims().
+     */
+    public function claimRequester()
     {
-        return $this->belongsTo(User::class, 'disbursed_by');
+        return $this->belongsTo(User::class, 'claim_requester_id');
+    }
+
+    /**
+     * Yang menyatakan uangnya sudah diterima.
+     *
+     * BUKAN selalu pembuat dokumennya, dan bukan selalu pemohonnya: tombolnya
+     * dipegang dua orang -- pemohon claim-nya, serta pembuat formulirnya yang
+     * boleh mewakilkannya saat pemohon tidak masuk. Kolom ini mencatat yang
+     * MANA dari keduanya yang menekannya, dan itulah satu-satunya tempat
+     * jawabannya tersimpan.
+     *
+     * Dahulu selalu pembuat dokumennya. Diubah 14 Desember 2026 atas
+     * permintaan. Gerbangnya ada di PettyCashController::bolehTerimaUang(),
+     * dan angka badge sidebar mengikuti kedua kolom yang sama.
+     *
+     * Tetap disimpan terpisah dari claimRequester(): siapa pemohonnya dan
+     * kapan uangnya dinyatakan diterima adalah dua hal berbeda, dan yang
+     * kedua bisa belum terjadi. Menyimpulkan yang satu dari yang lain berarti
+     * kehilangan tanggalnya -- dan kehilangan bedanya antara "sudah diterima"
+     * dan "belum".
+     */
+    public function receiver()
+    {
+        return $this->belongsTo(User::class, 'received_by');
     }
 
     public function getEncryptedIdAttribute()
     {
         return Crypt::encryptString($this->id);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Baris rincian untuk Other Payment
+    |--------------------------------------------------------------------------
+    | Other Payment mewajibkan tiap dokumen sumbernya punya baris yang bisa dipetakan ke
+    | satu akun Accurate -- itulah yang ditandatangani dan yang masuk
+    | pembukuan. FPU dan Claim sudah punya items(); petty cash tidak, sebab
+    | isinya bukan rincian yang diketik melainkan CLAIM-CLAIM yang dirangkum.
+    |
+    | SATU BARIS PER CLAIM, bukan per rincian di dalam claim.
+    |
+    | Satu petty cash berisi beberapa claim, dan tiap claim bisa berisi
+    | beberapa baris. Membongkarnya sampai ke baris terdalam menghasilkan
+    | puluhan baris yang harus dipetakan akunnya satu per satu, padahal yang
+    | dibayar kas kecil memang per claim -- itulah satuan yang disetujui,
+    | yang punya nomor, dan yang dicari orang ketika pembukuannya diperiksa
+    | kembali.
+    |
+    | Nominalnya diambil dari PIVOT, bukan dari total claimnya. Keduanya
+    | biasanya sama, tetapi pivot-lah yang menjadi dasar pemotongan plafon --
+    | jadi pivot pula yang harus menjadi dasar pencairannya. Dua angka yang
+    | seharusnya sama tidak boleh dibaca dari dua tempat yang berbeda.
+    |
+    | Yang sudah DILEPAS tidak ikut: pasangan petty cash dan claim tidak
+    | pernah dihapus, ia dilepas supaya jejaknya tetap ada. Claim yang sudah
+    | dilepas bukan lagi bagian dari formulir ini.
+    |
+    | Bentuk kembaliannya disepakati bersama OtherPaymentSourceRegistry::rincianItem().
+    |
+    | @return \Illuminate\Support\Collection<int, array<string, mixed>>
+    |--------------------------------------------------------------------------
+    */
+    public function otherPaymentLineItems()
+    {
+        $this->loadMissing([
+            'activeClaimLinks.claim.transactionCategories',
+            'activeClaimLinks.claim.transactionCategory',
+            'activeClaimLinks.claim.attachments',
+        ]);
+
+        return $this->activeClaimLinks
+            ->sortBy('id')
+            ->values()
+            ->map(function (PettyCashClaim $pasangan): array {
+                $claim = $pasangan->claim;
+
+                $nomor = trim((string) ($claim->claim_number ?? ''));
+                $perihal = trim((string) ($claim->subject ?? ''));
+
+                return [
+                    /*
+                    | Penanda baris, dipakai mengelompokkan buktinya. Id
+                    | PASANGANNYA, bukan id claimnya: satu claim hanya boleh
+                    | menempel pada satu petty cash hidup, tetapi yang
+                    | menjadikan baris ini ada adalah pasangannya.
+                    */
+                    'key' => (int) $pasangan->id,
+
+                    'date' => $claim?->date,
+
+                    'description' => trim(
+                        $nomor . ($perihal !== '' ? ' - ' . $perihal : ''),
+                    ) ?: '-',
+
+                    /* Tidak berkuantitas, sama seperti baris Claim. */
+                    'qty' => null,
+                    'unit_price' => null,
+
+                    'amount' => (float) $pasangan->amount,
+
+                    'category' => $claim && method_exists($claim, 'transactionCategoryLabel')
+                        ? $claim->transactionCategoryLabel()
+                        : ($claim->transactionCategory->name ?? null),
+
+                    /*
+                    | Bukti pengeluaran claimnya, sebagai model -- registry
+                    | yang mengubahnya menjadi bentuk yang dibaca layar
+                    | maupun yang diunggah ke Accurate.
+                    |
+                    | Aturan penyaringnya SAMA PERSIS dengan yang dipakai
+                    | Other Payment bersumber Claim: hanya REQUEST, dan hanya yang
+                    | menempel pada sebuah baris rincian. Petty cash tidak
+                    | boleh melihat himpunan bukti yang berbeda dari yang
+                    | dilihat claim yang sama bila ia dicairkan sendirian.
+                    */
+                    'attachments' => $claim
+                        ? $claim->attachments
+                            ->filter(fn ($berkas): bool => (bool) ($berkas->claim_item_id ?? null))
+                            ->filter(fn ($berkas): bool => strtoupper(
+                                trim((string) $berkas->attachment_type),
+                            ) === ClaimAttachment::TYPE_REQUEST)
+                            ->values()
+                        : collect(),
+                ];
+            });
+    }
+
+    /**
+     * Seluruh bukti baris, sudah rata.
+     *
+     * Dipakai OtherPaymentSourceRegistry::lampiranBaris() -- yaitu oleh unggahan ke
+     * Accurate dan oleh cetakan gabungan. Dibentuk dari otherPaymentLineItems() supaya
+     * himpunannya tidak mungkin berbeda dari yang tampil di layar.
+     *
+     * @return \Illuminate\Support\Collection
+     */
+    public function otherPaymentLineAttachments()
+    {
+        return $this->otherPaymentLineItems()
+            ->flatMap(fn (array $baris) => $baris['attachments'])
+            ->values();
     }
 }

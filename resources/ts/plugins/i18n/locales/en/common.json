@@ -22,6 +22,7 @@
     "alert": {
         "success": "Success",
         "error": "Failed",
+    "uncertain": "Outcome uncertain",
         "errorGeneric": "An error occurred.",
         "warning": "Warning",
         "processing": "Processing...",
@@ -55,7 +56,8 @@
     },
     "httpStatus": {
         "noConnection": "Unable to connect to the server.",
-        "uploadTimeout": "The submission timed out before all attachments finished uploading, so the document was NOT saved. Reduce or shrink the attachments, then try again.",
+        "uploadTimeout": "The attachment upload timed out, so the server's reply never arrived and the outcome is uncertain. Reload the page to check before sending again; if it did not save, reduce or shrink the attachments.",
+    "requestTimeout": "The request timed out, so the server's reply never arrived and the outcome is uncertain -- it may well have gone through. Reload the page to check before trying again.",
         "badRequest": "Invalid request.",
         "sessionExpired": "Your session has expired. Please log in again.",
         "forbidden": "You do not have access.",
@@ -74,6 +76,16 @@
         "7": "Sunday"
     },
     "and": "and",
+    "list": {
+        "refreshedAt": "Updated {time}",
+        "refreshStale": "Refresh failed — figures below are as of {time}"
+    },
+    "decision": {
+        "approve": "Approve",
+        "reject": "Reject",
+        "receive": "Receive",
+        "cancel": "Cancel"
+    },
     "revision": {
         "badge": "Revision {n}",
         "returnedStatus": "Needs Revision",

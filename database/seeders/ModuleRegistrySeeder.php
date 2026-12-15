@@ -45,7 +45,7 @@ class ModuleRegistrySeeder extends Seeder
     |       'approval'     null bila modul ini tidak punya approval flow
     |           'type'              kode dokumen di layar Approval Flow
     |           'label'             namanya di layar itu
-    |           'uses_area_matrix'  lihat catatan pada BDV di bawah
+    |           'uses_area_matrix'  lihat catatan pada Other Payment di bawah
     |
     |       'permissions'  action => [nama, keterangan, butuh scope]
     |           Kodenya disusun sendiri menjadi "module.action", persis seperti
@@ -60,20 +60,20 @@ class ModuleRegistrySeeder extends Seeder
     private const MODULES = [
         /*
         |----------------------------------------------------------------------
-        | Bank Disbursement Voucher
+        | Other Payment
         |----------------------------------------------------------------------
         | Dokumen pencairan lewat bank atas dokumen yang sudah disetujui dan
         | berkasnya sudah diterima Finance -- untuk sekarang FPU dan Claim.
         |
         | approval_document_type sudah diisi walau alurnya belum dibangun,
-        | supaya BDV langsung bisa dipilih di layar Approval Flow begitu
+        | supaya Other Payment langsung bisa dipilih di layar Approval Flow begitu
         | alurnya menyusul.
         |
-        | uses_area_matrix SENGAJA false: alur BDV berlaku global, tidak
+        | uses_area_matrix SENGAJA false: alur Other Payment berlaku global, tidak
         | dibatasi area maupun department. Konsekuensinya mengikat generator
         | yang menyusul nanti -- ia harus mencocokkan alur TANPA menyaring
         | area_type, seperti generator PO dan Vendor. Generator bermatriks
-        | membandingkan area_type dengan kesamaan tegas, sehingga alur BDV yang
+        | membandingkan area_type dengan kesamaan tegas, sehingga alur Other Payment yang
         | area_type-nya kosong tidak akan pernah cocok dengan apa pun bila
         | disaring begitu.
         |
@@ -82,46 +82,46 @@ class ModuleRegistrySeeder extends Seeder
         | baris approval dokumen itu, bukan pemegang permission tertentu.
         |----------------------------------------------------------------------
         */
-        'bdv' => [
-            'name' => 'Bank Disbursement Voucher',
+        'other_payment' => [
+            'name' => 'Other Payment',
             'description' => 'Voucher pencairan lewat bank atas FPU dan Claim yang sudah disetujui dan berkasnya sudah diterima.',
-            'route_prefix' => '/cash_bank/bdv',
+            'route_prefix' => '/cash_bank/other_payment',
             'sort_order' => 65,
 
             'approval' => [
-                'type' => 'BDV',
-                'label' => 'Bank Disbursement Voucher',
+                'type' => 'OTHER_PAYMENT',
+                'label' => 'Other Payment',
                 'uses_area_matrix' => false,
             ],
 
             'permissions' => [
                 'view' => [
-                    'View BDV',
-                    'Melihat daftar dan detail Bank Disbursement Voucher sesuai scope akses.',
+                    'View Other Payment',
+                    'Melihat daftar dan detail Other Payment sesuai scope akses.',
                     true,
                 ],
 
                 'create' => [
-                    'Create BDV',
-                    'Menerbitkan BDV baru atas dokumen yang sudah disetujui dan berkasnya sudah diterima.',
+                    'Create Other Payment',
+                    'Menerbitkan Other Payment baru atas dokumen yang sudah disetujui dan berkasnya sudah diterima.',
                     false,
                 ],
 
                 'update' => [
-                    'Update BDV',
-                    'Mengubah BDV yang masih berstatus draft.',
+                    'Update Other Payment',
+                    'Mengubah Other Payment yang masih berstatus draft.',
                     true,
                 ],
 
                 'delete' => [
-                    'Delete BDV',
-                    'Menghapus BDV yang masih berstatus draft.',
+                    'Delete Other Payment',
+                    'Menghapus Other Payment yang masih berstatus draft.',
                     true,
                 ],
 
                 'submit' => [
-                    'Submit BDV',
-                    'Mengajukan BDV ke proses approval.',
+                    'Submit Other Payment',
+                    'Mengajukan Other Payment ke proses approval.',
                     true,
                 ],
 
@@ -135,26 +135,26 @@ class ModuleRegistrySeeder extends Seeder
                 | dokumennya tanpa sebab yang kelihatan di layar mana pun.
                 */
                 'approve' => [
-                    'Approve BDV',
-                    'Menyetujui atau menolak BDV pada tahap approval yang sedang menunggu orang ini.',
+                    'Approve Other Payment',
+                    'Menyetujui atau menolak Other Payment pada tahap approval yang sedang menunggu orang ini.',
                     false,
                 ],
 
                 'cancel' => [
-                    'Cancel BDV',
-                    'Membatalkan BDV. Dokumen sumbernya kembali bisa diangkat pada BDV yang baru.',
+                    'Cancel Other Payment',
+                    'Membatalkan Other Payment. Dokumen sumbernya kembali bisa diangkat pada Other Payment yang baru.',
                     true,
                 ],
 
                 'export' => [
-                    'Export BDV',
-                    'Export data BDV ke Excel, sesuai data yang tampil pada daftar.',
+                    'Export Other Payment',
+                    'Export data Other Payment ke Excel, sesuai data yang tampil pada daftar.',
                     false,
                 ],
             ],
 
             /*
-            | BDV TIDAK menempel pada "Pengajuan Dana", melainkan pada menu
+            | Other Payment TIDAK menempel pada "Pengajuan Dana", melainkan pada menu
             | induk tersendiri bernama "Cash & Bank", tepat di bawahnya dan
             | masih di dalam section Finance yang sama.
             |
@@ -162,7 +162,7 @@ class ModuleRegistrySeeder extends Seeder
             | uang, "Cash & Bank" berisi pengeluarannya. Dua hal yang berbeda,
             | dikerjakan orang yang berbeda pula.
             |
-            | Induknya dibuat di sini bila belum ada, karena BDV adalah
+            | Induknya dibuat di sini bila belum ada, karena Other Payment adalah
             | penghuni pertamanya. Isinya akan bertambah.
             */
             'menu' => [
@@ -174,10 +174,120 @@ class ModuleRegistrySeeder extends Seeder
                 ],
 
                 'child' => [
-                    'name' => 'BDV',
-                    'path' => '/cash_bank/bdv',
-                    'route_name' => 'bdv',
+                    'name' => 'Other Payment',
+                    'path' => '/cash_bank/other_payment',
+                    'route_name' => 'other_payment',
                     'icon' => 'tabler-file-dollar',
+                    'order' => 1,
+                ],
+            ],
+        ],
+
+        'journal_voucher' => [
+            'name' => 'Journal Voucher',
+            'description' => 'Jurnal umum atas dokumen yang sudah disetujui. Untuk sekarang jenisnya baru satu: Top Up Petty Cash.',
+            'route_prefix' => '/general_ledger/journal_voucher',
+            'sort_order' => 70,
+
+            'approval' => [
+                'type' => 'JOURNAL_VOUCHER',
+                'label' => 'Journal Voucher',
+                'uses_area_matrix' => false,
+            ],
+
+            'permissions' => [
+                'view' => [
+                    'View Journal Voucher',
+                    'Melihat daftar dan detail Journal Voucher sesuai scope akses.',
+                    true,
+                ],
+
+                'create' => [
+                    'Create Journal Voucher',
+                    'Menerbitkan Journal Voucher baru atas dokumen yang sudah disetujui dan belum pernah dijurnal.',
+                    false,
+                ],
+
+                'update' => [
+                    'Update Journal Voucher',
+                    'Mengubah Journal Voucher yang masih berstatus draft atau sedang direvisi.',
+                    true,
+                ],
+
+                'delete' => [
+                    'Delete Journal Voucher',
+                    'Menghapus Journal Voucher yang masih berstatus draft atau sedang direvisi.',
+                    true,
+                ],
+
+                /*
+                | Tiga izin di bawah ini DIDAFTARKAN LEBIH DULU DARI PINTUNYA.
+                |
+                | Alur approval Journal Voucher belum dibangun -- belum ada
+                | submit/approve/reject di routes/api.php. Izinnya tetap
+                | didaftarkan sekarang supaya matriks izin tidak perlu
+                | disentuh ulang saat alurnya menyusul, dan supaya tabel
+                | journal_voucher_approvals yang sudah terlanjur ada punya
+                | pasangan izin yang jelas.
+                |
+                | Memberi izin ini ke sebuah role TIDAK membuat tombolnya
+                | muncul: tombolnya belum ada.
+                */
+                'submit' => [
+                    'Submit Journal Voucher',
+                    'Mengajukan Journal Voucher ke proses approval.',
+                    true,
+                ],
+
+                /*
+                | Tidak butuh scope, sama seperti Other Payment: siapa yang
+                | boleh menyetujui dokumen MANA ditentukan matriks approval,
+                | bukan cakupan izin.
+                */
+                'approve' => [
+                    'Approve Journal Voucher',
+                    'Menyetujui atau menolak Journal Voucher pada tahap approval yang sedang menunggu orang ini.',
+                    false,
+                ],
+
+                'cancel' => [
+                    'Cancel Journal Voucher',
+                    'Membatalkan Journal Voucher. Dokumen sumbernya kembali bisa dijurnal pada voucher yang baru.',
+                    true,
+                ],
+
+                'export' => [
+                    'Export Journal Voucher',
+                    'Export data Journal Voucher ke Excel, sesuai data yang tampil pada daftar.',
+                    false,
+                ],
+            ],
+
+            /*
+            | Induk tersendiri: "General Ledger", bukan menempel pada
+            | "Cash & Bank".
+            |
+            | Keduanya memang berdekatan, tapi berbeda pekerjaan: Cash & Bank
+            | mengeluarkan uangnya, General Ledger mencatat jurnalnya. Orang
+            | yang mengerjakannya pun belum tentu sama.
+            |
+            | Nomor urutnya diminta 6; bila sudah terpakai, urutanAman() di
+            | bawah menggesernya ke nomor bebas berikutnya -- lihat
+            | keterangan panjang di sana soal menu induk bernomor kembar.
+            */
+            'menu' => [
+                'parent' => [
+                    'name' => 'General Ledger',
+                    'section' => 'Finance',
+                    'icon' => 'tabler-book',
+                    'order' => 6,
+                ],
+
+                'child' => [
+                    'name' => 'Journal Voucher',
+                    'path' => '/general_ledger/journal_voucher',
+                    'route_name' => 'journal_voucher',
+                    'icon' => 'tabler-notebook',
                     'order' => 1,
                 ],
             ],

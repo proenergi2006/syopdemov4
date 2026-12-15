@@ -2,7 +2,6 @@
 
 namespace App\Services\FundRequest\PettyCash;
 
-use App\Models\Claim;
 use App\Models\Notification;
 use App\Models\PettyCash;
 use App\Models\PettyCashApproval;
@@ -83,9 +82,14 @@ class PettyCashNotificationService
     public function notifyApprovalStep(Model $dokumen, User $penyetuju, bool $masihAdaTahap): void
     {
         $this->aman(function () use ($dokumen, $penyetuju, $masihAdaTahap): void {
-            $pemohon = (int) ($dokumen->submitted_by ?? $dokumen->created_by ?? 0);
+            /*
+            | Pemilik uangnya ikut HANYA pada persetujuan terakhir: di situlah
+            | uangnya jadi bisa diambil, dan di situlah tombol "Terima Uang"
+            | muncul di barisnya.
+            */
+            $penerima = $this->penerimaKabar($dokumen, !$masihAdaTahap);
 
-            if ($pemohon <= 0) {
+            if ($penerima->isEmpty()) {
                 return;
             }
 
@@ -97,116 +101,122 @@ class PettyCashNotificationService
                     ? 'notification_messages.petty_cash.topup_approved'
                     : 'notification_messages.petty_cash.approved');
 
-            $this->catat(
-                $pemohon,
-                $masihAdaTahap ? 'petty_cash_step_approved' : 'petty_cash_approved',
-                $kunci,
-                [
-                    'number' => $topup ? $dokumen->topup_number : $dokumen->petty_cash_number,
-                    'approver' => $penyetuju->name ?? '-',
-                    'amount' => $this->rupiah((float) ($topup ? $dokumen->amount : $dokumen->total_amount)),
-                ],
-                $dokumen,
-            );
+            foreach ($penerima as $userId) {
+                $this->catat(
+                    $userId,
+                    $masihAdaTahap ? 'petty_cash_step_approved' : 'petty_cash_approved',
+                    $kunci,
+                    [
+                        'number' => $topup ? $dokumen->topup_number : $dokumen->petty_cash_number,
+                        'approver' => $penyetuju->name ?? '-',
+                        'amount' => $this->rupiah((float) ($topup ? $dokumen->amount : $dokumen->total_amount)),
+                    ],
+                    $dokumen,
+                );
+            }
         }, 'notifyApprovalStep');
     }
 
     public function notifyRejected(Model $dokumen, User $penolak, ?string $alasan): void
     {
         $this->aman(function () use ($dokumen, $penolak, $alasan): void {
-            $pemohon = (int) ($dokumen->submitted_by ?? $dokumen->created_by ?? 0);
+            /*
+            | Pemilik uangnya ikut dikabari.
+            |
+            | Tanpa ini, pemohon yang formulirnya diwakilkan akan menunggui
+            | uang yang tidak akan pernah datang -- ia dikabari saat dokumennya
+            | disetujui, tetapi tidak saat dokumennya ditolak, dan diam adalah
+            | kabar yang paling mudah disalahartikan sebagai "masih diproses".
+            */
+            $penerima = $this->penerimaKabar($dokumen, true);
 
-            if ($pemohon <= 0) {
+            if ($penerima->isEmpty()) {
                 return;
             }
 
             $topup = $dokumen instanceof PettyCashTopup;
 
-            $this->catat(
-                $pemohon,
-                'petty_cash_rejected',
-                'notification_messages.petty_cash.rejected',
-                [
-                    'number' => $topup ? $dokumen->topup_number : $dokumen->petty_cash_number,
-                    'approver' => $penolak->name ?? '-',
-                    'reason' => $alasan ?: '-',
-                ],
-                $dokumen,
-            );
+            foreach ($penerima as $userId) {
+                $this->catat(
+                    $userId,
+                    'petty_cash_rejected',
+                    'notification_messages.petty_cash.rejected',
+                    [
+                        'number' => $topup ? $dokumen->topup_number : $dokumen->petty_cash_number,
+                        'approver' => $penolak->name ?? '-',
+                        'reason' => $alasan ?: '-',
+                    ],
+                    $dokumen,
+                );
+            }
         }, 'notifyRejected');
     }
 
     /**
-     * Dicairkan: dua arah, dan arah kedua yang paling penting.
+     * Uang diterima pemohonnya: yang dikabari PEMEGANG KAS KECILNYA.
      *
-     * Pemohon petty cash diberi tahu formulirnya selesai. Tetapi yang
-     * benar-benar menunggu kabar adalah PARA PEMOHON CLAIM di dalamnya --
-     * uang mereka baru saja dibayarkan, dan tanpa kabar ini mereka tidak punya
-     * cara mengetahuinya selain membuka daftar claim sendiri.
+     * Arahnya terbalik dari sebelumnya, dan itu akibat langsung dari
+     * berubahnya siapa yang menekan tombolnya.
+     *
+     * Dahulu pemegang kas kecil yang mencairkan, jadi yang dikabari pemohon
+     * formulirnya dan para pemohon claim di dalamnya. Sekarang pemohon itu
+     * sendiri yang menyatakan uangnya diterima -- dan seluruh claim di dalam
+     * formulir memang miliknya sendiri. Mengabari mereka berarti mengabari
+     * orang yang baru saja menekan tombolnya tentang tindakannya sendiri.
+     *
+     * Yang tidak tahu apa-apa justru pemegang kasnya: uang keluar dari kas
+     * yang ia pertanggungjawabkan, lewat tombol yang bukan ia tekan.
+     *
+     * DAN pemohon claim-nya, bila formulirnya diwakilkan. Dialah pemilik
+     * uangnya, dan satu-satunya cara ia tahu uangnya sudah bisa diambil --
+     * kalau tidak dikabari -- adalah menanyakannya.
      */
-    public function notifyDisbursed(PettyCash $pettyCash, User $pencair): void
+    public function notifyReceived(PettyCash $pettyCash, User $penerima): void
     {
-        $this->aman(function () use ($pettyCash, $pencair): void {
-            $pemohon = (int) ($pettyCash->submitted_by ?? $pettyCash->created_by ?? 0);
+        $this->aman(function () use ($pettyCash, $penerima): void {
+            $pemegang = $this->pemegangKasKecil((int) $pettyCash->branch)
+                ->reject(fn (User $u): bool => (int) $u->id === (int) $penerima->id);
 
-            if ($pemohon > 0 && $pemohon !== (int) $pencair->id) {
+            foreach ($pemegang as $orang) {
                 $this->catat(
-                    $pemohon,
-                    'petty_cash_disbursed',
-                    'notification_messages.petty_cash.disbursed',
+                    (int) $orang->id,
+                    'petty_cash_received',
+                    'notification_messages.petty_cash.received',
                     [
                         'number' => $pettyCash->petty_cash_number,
                         'amount' => $this->rupiah((float) $pettyCash->total_amount),
+                        'receiver' => $penerima->name ?? '-',
                     ],
                     $pettyCash,
                 );
             }
 
-            $claims = Claim::query()
-                ->whereIn(
-                    'id',
-                    DB::table('petty_cash_claims')
-                        ->where('petty_cash_id', $pettyCash->id)
-                        ->whereNull('released_at')
-                        ->pluck('claim_id'),
-                )
-                ->get();
+            /*
+            | Pemohonnya, bila bukan dia sendiri yang menekan tombolnya.
+            |
+            | Kalimatnya berbeda dari yang di atas, dan memang harus berbeda:
+            | yang dikabari di sini bukan diberi tahu kasnya berkurang,
+            | melainkan diberi tahu UANGNYA SUDAH BISA DIAMBIL -- ke siapa,
+            | dan atas claim yang mana.
+            */
+            $pemohon = (int) ($pettyCash->claim_requester_id ?? 0);
 
-            foreach ($claims as $claim) {
-                $penerima = (int) ($claim->submitted_by ?? $claim->created_by ?? 0);
-
-                if ($penerima <= 0) {
-                    continue;
-                }
-
-                /*
-                | Notifikasinya menunjuk CLAIM-nya, bukan formulir petty
-                | cash-nya: yang ingin dibuka pemohon adalah dokumennya
-                | sendiri, bukan formulir kas kecil yang mungkin tidak boleh
-                | ia lihat.
-                */
-                Notification::create([
-                    'user_id' => $penerima,
-                    'type' => 'claim_paid_petty_cash',
-                    'title' => __('notification_messages.petty_cash.claim_paid.title'),
-                    'title_key' => 'notification_messages.petty_cash.claim_paid.title',
-                    'message' => __('notification_messages.petty_cash.claim_paid.message', [
-                        'number' => $claim->claim_number,
-                        'amount' => $this->rupiah((float) $claim->total_amount),
-                    ]),
-                    'message_key' => 'notification_messages.petty_cash.claim_paid.message',
-                    'message_params' => [
-                        'number' => $claim->claim_number,
-                        'amount' => $this->rupiah((float) $claim->total_amount),
-                    ],
-                    'module' => 'claim',
-                    'reference_type' => Claim::class,
-                    'reference_id' => $claim->id,
-                    'reference_public_id' => $claim->encrypted_id,
-                    'url' => '/fund_request/claim',
-                ]);
+            if ($pemohon <= 0 || $pemohon === (int) $penerima->id) {
+                return;
             }
-        }, 'notifyDisbursed');
+
+            $this->catat(
+                $pemohon,
+                'petty_cash_ready_for_pickup',
+                'notification_messages.petty_cash.ready_for_pickup',
+                [
+                    'number' => $pettyCash->petty_cash_number,
+                    'amount' => $this->rupiah((float) $pettyCash->total_amount),
+                    'pic' => $penerima->name ?? '-',
+                ],
+                $pettyCash,
+            );
+        }, 'notifyReceived');
     }
 
     /*
@@ -218,10 +228,15 @@ class PettyCashNotificationService
     /**
      * Memperingatkan pemegang kas kecil bahwa saldonya di bawah ambang.
      *
-     * Dikirim ke pemegang permission petty_cash.create yang cabangnya cocok --
-     * bukan ke role tertentu. Pemegang kas kecil ditentukan permission, jadi
-     * penerima peringatannya pun harus ditentukan hal yang sama; kalau tidak,
-     * cabang yang pemegangnya bukan ADH tidak akan pernah diperingatkan.
+     * Dikirim ke pemegang permission petty_cash.holder yang cabangnya cocok
+     * -- bukan ke role tertentu. Pemegang kas kecil ditentukan permission,
+     * jadi penerima peringatannya pun harus ditentukan hal yang sama; kalau
+     * tidak, cabang yang pemegangnya bukan ADH tidak akan pernah
+     * diperingatkan.
+     *
+     * BUKAN petty_cash.create. Sejak pemohon yang mengajukan petty cash,
+     * izin itu dipegang hampir semua orang di cabang -- dan peringatan saldo
+     * menipis yang dikirim ke semua orang berhenti dibaca siapa pun.
      *
      * TIDAK MENGIRIM DUA KALI DALAM SEHARI untuk plafon yang sama. Peringatan
      * yang muncul berulang setiap jam akan berhenti dibaca dalam dua hari, dan
@@ -336,26 +351,83 @@ class PettyCashNotificationService
         | langsung sebagai USER sekaligus terjangkau lewat ROLE.
         */
         return $baris
-            ->flatMap(function ($approval): Collection {
-                if (strtoupper((string) $approval->approver_type) === PettyCashApproval::APPROVER_TYPE_USER) {
-                    $user = User::query()->where('is_active', true)->find($approval->approver_id);
-
-                    return $user ? collect([$user]) : collect();
-                }
-
-                $dariPivot = DB::table('user_roles')
-                    ->where('role_id', $approval->approver_id)
-                    ->pluck('user_id');
-
-                return User::query()
-                    ->where('is_active', true)
-                    ->where(function ($q) use ($approval, $dariPivot): void {
-                        $q->where('id_role', $approval->approver_id)
-                            ->orWhereIn('id', $dariPivot);
-                    })
-                    ->get();
-            })
+            ->flatMap(fn ($approval): Collection => $this->resolveApproverUsers($approval))
             ->unique('id')
+            ->values();
+    }
+
+    /**
+     * Satu baris approval -> daftar orang yang boleh menandatanganinya.
+     *
+     * Publik karena RevisionNotifier memintanya sebagai callable: servis itu
+     * sengaja tidak tahu sedang mengurus modul yang mana, jadi pengetahuan
+     * "bagaimana satu baris approval menjadi daftar orang" harus tetap
+     * tinggal di modulnya -- dan hanya di satu tempat di dalamnya.
+     *
+     * @return Collection<int, User>
+     */
+    public function resolveApproverUsers(mixed $approval): Collection
+    {
+        if (strtoupper((string) $approval->approver_type) === PettyCashApproval::APPROVER_TYPE_USER) {
+            $user = User::query()->where('is_active', true)->find($approval->approver_id);
+
+            return $user ? collect([$user]) : collect();
+        }
+
+        /*
+        | Role bisa menempel pada akun lewat DUA jalan: kolom id_role di
+        | users, dan baris di user_roles. Keduanya harus dibaca -- yang
+        | membaca satu saja akan melewatkan sebagian approver yang sah.
+        */
+        $dariPivot = DB::table('user_roles')
+            ->where('role_id', $approval->approver_id)
+            ->pluck('user_id');
+
+        return User::query()
+            ->where('is_active', true)
+            ->where(function ($q) use ($approval, $dariPivot): void {
+                $q->where('id_role', $approval->approver_id)
+                    ->orWhereIn('id', $dariPivot);
+            })
+            ->get();
+    }
+
+    /**
+     * Siapa yang harus dikabari tentang nasib dokumennya.
+     *
+     * Pengaju dokumennya selalu ikut: dialah yang menekan tombol Ajukan, dan
+     * dialah yang menunggui jawabannya.
+     *
+     * PEMILIK UANGNYA ikut hanya pada kabar yang menentukan uangnya -- sudah
+     * disetujui penuh, atau ditolak. Pada dokumen yang diwakilkan keduanya
+     * orang yang berbeda: PIC mengetik formulirnya, pemohon claim di dalamnya
+     * yang menerima uangnya. Tanpa ini, orang yang harus menekan "Terima
+     * Uang" tidak pernah diberi tahu bahwa gilirannya sudah tiba -- dan
+     * satu-satunya cara ia tahu adalah menanyakannya.
+     *
+     * Kabar antar-tahap sengaja TIDAK dikirim kepadanya. Yang ia tunggu
+     * jawabannya, bukan perjalanannya; langkah demi langkah yang bukan
+     * pekerjaannya hanya menumpuk lonceng yang berhenti dibaca.
+     *
+     * Terduplikasi mustahil: dokumen yang tidak diwakilkan punya pengaju dan
+     * pemilik uang yang sama orangnya, dan unique() menyatukannya.
+     *
+     * @return Collection<int, int>
+     */
+    private function penerimaKabar(Model $dokumen, bool $sertakanPemilikUang): Collection
+    {
+        $daftar = collect([
+            (int) ($dokumen->submitted_by ?? $dokumen->created_by ?? 0),
+        ]);
+
+        if ($sertakanPemilikUang && $dokumen instanceof PettyCash) {
+            $daftar->push((int) ($dokumen->claim_requester_id ?? 0));
+        }
+
+        return $daftar
+            ->map(fn ($id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
             ->values();
     }
 

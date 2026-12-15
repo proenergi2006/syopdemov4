@@ -177,33 +177,48 @@ class GoodsReturnController extends Controller
                     $user->id,
                 );
             } elseif ($viewScope === 'OWN_DEPARTMENT') {
-                if (empty($accessibleDepartmentIds)) {
-                    $query->whereRaw('1 = 0');
-                } else {
+                $query->where(function ($cakupan) use ($accessibleDepartmentIds, $user): void {
+                    if (empty($accessibleDepartmentIds)) {
+                        $cakupan->whereRaw('1 = 0');
+                    } else {
+                        /*
+                        | Gunakan snapshot department Goods Return.
+                        */
+                        $cakupan->whereIn(
+                            'goods_returns.id_department',
+                            $accessibleDepartmentIds,
+                        );
+                    }
+
                     /*
-                |--------------------------------------------------------------------------
-                | Gunakan snapshot department Goods Return
-                |--------------------------------------------------------------------------
-                */
-                    $query->whereIn(
-                        'goods_returns.id_department',
-                        $accessibleDepartmentIds,
-                    );
-                }
+                    | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT. Dibungkus kurung
+                    | bersama cakupannya supaya OR ini tidak melepas penyaring
+                    | pencarian dan status di luar sana. Lihat keterangan
+                    | lengkapnya di PettyCashVisibility::applyScopeOnly().
+                    */
+                    if ($user->id) {
+                        $cakupan->orWhere('goods_returns.created_by', $user->id);
+                    }
+                });
             } elseif ($viewScope === 'OWN_CABANG') {
-                if (empty($accessibleCabangIds)) {
-                    $query->whereRaw('1 = 0');
-                } else {
-                    /*
-                |--------------------------------------------------------------------------
-                | Gunakan snapshot cabang Goods Return
-                |--------------------------------------------------------------------------
-                */
-                    $query->whereIn(
-                        'goods_returns.cabang',
-                        $accessibleCabangIds,
-                    );
-                }
+                $query->where(function ($cakupan) use ($accessibleCabangIds, $user): void {
+                    if (empty($accessibleCabangIds)) {
+                        $cakupan->whereRaw('1 = 0');
+                    } else {
+                        /*
+                        | Gunakan snapshot cabang Goods Return.
+                        */
+                        $cakupan->whereIn(
+                            'goods_returns.cabang',
+                            $accessibleCabangIds,
+                        );
+                    }
+
+                    /* Lihat keterangan yang sama pada cabang OWN_DEPARTMENT. */
+                    if ($user->id) {
+                        $cakupan->orWhere('goods_returns.created_by', $user->id);
+                    }
+                });
             }
 
             /*

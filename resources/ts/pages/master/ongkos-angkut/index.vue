@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import axios from '@axios'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 interface Opt { id: number; name: string }
 
@@ -289,6 +290,8 @@ async function save() {
 
   isSaving.value = true
   try {
+    showLoadingAlert()
+
     const payload = {
       id_transportir: form.value.id_transportir,
       id_wil_angkut: form.value.id_wil_angkut,
@@ -317,6 +320,8 @@ async function save() {
     alert(e?.response?.data?.message ?? 'Gagal simpan')
   }
   finally {
+    closeAlert()
+
     isSaving.value = false
   }
 }
@@ -325,11 +330,16 @@ async function removeRow(r: Row) {
   if (!confirm('Hapus data ongkos angkut ini?'))
     return
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/ongkos-angkut/${r.id}`)
     await fetchList()
   }
   catch (e) {
     console.error('delete error', e)
+  }
+  finally {
+    closeAlert()
   }
 }
 

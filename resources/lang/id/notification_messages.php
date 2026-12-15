@@ -501,7 +501,8 @@ return [
 
         'approved' => [
             'title' => 'Petty Cash Disetujui Penuh',
-            'message' => ':number sebesar Rp :amount sudah disetujui penuh oleh :approver dan siap dicairkan.',
+            'message' => ':number sebesar Rp :amount sudah disetujui penuh oleh :approver. '
+                . 'Uangnya bisa diambil di pemegang kas kecil cabang Anda.',
         ],
 
         'topup_approved' => [
@@ -514,19 +515,28 @@ return [
             'message' => ':number ditolak oleh :approver. Alasan: :reason',
         ],
 
-        'disbursed' => [
-            'title' => 'Petty Cash Sudah Dicairkan',
-            'message' => ':number sebesar Rp :amount sudah dicairkan. Claim di dalamnya ditandai sudah dibayar.',
+        /*
+        | Dikirim ke PEMEGANG KAS KECIL, bukan ke pemohonnya: pemohon baru
+        | saja menekan tombolnya sendiri. Yang perlu tahu adalah orang yang
+        | kasnya berkurang -- uang keluar dari kas yang ia pertanggungjawabkan
+        | lewat tombol yang bukan ia tekan.
+        */
+        'received' => [
+            'title' => 'Uang Kas Kecil Sudah Diambil',
+            'message' => ':receiver menyatakan sudah menerima Rp :amount atas :number. '
+                . 'Saldo kas kecil cabang Anda sudah terpotong sebesar itu.',
         ],
 
         /*
-        | Dikirim ke pemohon claim-nya, bukan ke pemegang kas kecil. Tanpa ini
-        | pemohon tidak punya cara mengetahui uangnya sudah dibayarkan selain
-        | membuka daftar claim sendiri.
+        | Ke pemohon claim-nya, pada formulir yang diwakilkan PIC. Menyebut
+        | nama PIC-nya, bukan "hubungi pemegang kas kecil": yang dicari
+        | pemohon adalah orang yang memegang uangnya sekarang, dan itu PIC
+        | yang baru saja mengambilnya.
         */
-        'claim_paid' => [
-            'title' => 'Claim Anda Sudah Dibayar',
-            'message' => ':number sebesar Rp :amount sudah dibayarkan tunai dari kas kecil cabang.',
+        'ready_for_pickup' => [
+            'title' => 'Uang Claim Anda Sudah Bisa Diambil',
+            'message' => ':pic sudah mengambil Rp :amount atas :number dari kas kecil cabang. '
+                . 'Uangnya bisa Anda ambil kepadanya.',
         ],
 
         'low_balance' => [
@@ -537,33 +547,33 @@ return [
 
     /*
     |--------------------------------------------------------------------------
-    | BDV
+    | Other Payment
     |--------------------------------------------------------------------------
-    | Lonceng saja; BDV sengaja tidak punya email. Kalimatnya menyebut nomor
+    | Lonceng saja; Other Payment sengaja tidak punya email. Kalimatnya menyebut nomor
     | vouchernya, bukan "sebuah dokumen" -- yang membuka lonceng biasanya
     | sedang mencari satu dokumen tertentu di antara beberapa.
     |--------------------------------------------------------------------------
     */
-    'bdv' => [
+    'other_payment' => [
         'approval_request' => [
-            'title' => 'Approval BDV',
-            'message_with_label' => ':bdv_number menunggu approval Anda pada tahap :step_order (:step_label).',
-            'message_without_label' => ':bdv_number menunggu approval Anda pada tahap :step_order.',
+            'title' => 'Approval Other Payment',
+            'message_with_label' => ':other_payment_number menunggu approval Anda pada tahap :step_order (:step_label).',
+            'message_without_label' => ':other_payment_number menunggu approval Anda pada tahap :step_order.',
         ],
 
         'approval_step_pending' => [
-            'title' => 'Tahap Approval BDV Disetujui',
-            'message' => ':bdv_number telah disetujui oleh :approver_name pada tahap :step_order dan masih menunggu approval berikutnya.',
+            'title' => 'Tahap Approval Other Payment Disetujui',
+            'message' => ':other_payment_number telah disetujui oleh :approver_name pada tahap :step_order dan masih menunggu approval berikutnya.',
         ],
 
         'approval_step_final' => [
-            'title' => 'BDV Disetujui',
-            'message' => ':bdv_number telah final disetujui oleh :approver_name.',
+            'title' => 'Other Payment Disetujui',
+            'message' => ':other_payment_number telah final disetujui oleh :approver_name.',
         ],
 
         'rejected' => [
-            'title' => 'BDV Ditolak',
-            'message' => ':bdv_number telah ditolak oleh :rejecter_name.',
+            'title' => 'Other Payment Ditolak',
+            'message' => ':other_payment_number telah ditolak oleh :rejecter_name.',
         ],
     ],
 

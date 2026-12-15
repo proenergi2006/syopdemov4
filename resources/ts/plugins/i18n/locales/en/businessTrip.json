@@ -137,7 +137,7 @@
     "days": "{count} days",
     "status": {
         "DRAFT": "Draft",
-        "IN PROGRESS": "Awaiting Approval",
+        "IN PROGRESS": "In Progress",
         "APPROVED": "Approved",
         "REJECTED": "Rejected",
         "CANCELLED": "Cancelled",

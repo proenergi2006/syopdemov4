@@ -2730,14 +2730,14 @@ onMounted(async () => {
             @update:model-value="applyFilter"
           />
 
-          <VTextField
+          <AppDateTimePicker
             v-if="selectedPeriod === 'day'"
             v-model="selectedDate"
-            type="date"
             :label="t('dashboard.purchaseOrder.filters.pickDate')"
             prepend-inner-icon="mdi-calendar-today-outline"
             density="compact"
             hide-details
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             @update:model-value="applyFilter"
           />
 
@@ -2777,23 +2777,23 @@ onMounted(async () => {
           />
 
           <template v-if="selectedPeriod === 'range'">
-            <VTextField
+            <AppDateTimePicker
               v-model="startDate"
-              type="date"
               :label="t('dashboard.purchaseOrder.filters.startDate')"
               prepend-inner-icon="mdi-calendar-start"
               density="compact"
               hide-details
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               @update:model-value="applyFilter"
             />
 
-            <VTextField
+            <AppDateTimePicker
               v-model="endDate"
-              type="date"
               :label="t('dashboard.purchaseOrder.filters.endDate')"
               prepend-inner-icon="mdi-calendar-end"
               density="compact"
               hide-details
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               @update:model-value="applyFilter"
             />
           </template>

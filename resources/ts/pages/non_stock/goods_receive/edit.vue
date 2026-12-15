@@ -692,7 +692,7 @@ onMounted(async () => {
                   :label="t('goodsReceive.edit.fields.tanggalGr')"
                   :placeholder="t('goodsReceive.edit.fields.tanggalGrPlaceholder')"
                   :disabled="!isDraft"
-                  :config="{ dateFormat: 'Y-m-d' }"
+                  :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                 />
               </VCol>
 

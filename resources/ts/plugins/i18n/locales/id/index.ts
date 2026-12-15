@@ -1,7 +1,8 @@
 import auth from './auth.json'
 import businessTrip from './businessTrip.json'
 import businessTripExpenseCategory from './businessTripExpenseCategory.json'
-import bdv from './bdv.json'
+import journal_voucher from './journal_voucher.json'
+import other_payment from './other_payment.json'
 import cashAdvance from './cashAdvance.json'
 import cashAdvanceRealization from './cashAdvanceRealization.json'
 import claim from './claim.json'
@@ -35,7 +36,8 @@ export default {
   queueHealth,
   paymentSchedule,
   pettyCash,
-  bdv,
+  journal_voucher,
+  other_payment,
   fundRequestLimit,
   businessTrip,
   businessTripExpenseCategory,

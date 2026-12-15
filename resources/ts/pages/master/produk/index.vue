@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios'
 import { computed, ref, watch } from 'vue'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Produk = {
   id: number
@@ -182,6 +183,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && form.value.id) {
       await axios.put(`/master/produk/${form.value.id}`, payload)
       notify('Produk berhasil diperbarui', 'success')
@@ -206,6 +209,8 @@ const save = async () => {
 
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   } finally {
+    closeAlert()
+
     isSaving.value = false
     formLoading.value = false
   }
@@ -216,6 +221,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/produk/${deleteTarget.value.id}`)
     notify(`Produk "${deleteTarget.value.merk_dagang}" berhasil dihapus`, 'success')
     closeDelete()
@@ -225,6 +232,8 @@ const confirmDelete = async () => {
     console.error('[Produk] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

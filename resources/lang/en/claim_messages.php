@@ -75,8 +75,9 @@ return [
     ],
 
     'petty_cash' => [
-        'receive_holder_only' => 'This claim is Rp :amount, within the petty cash threshold for branch :branch (Rp :threshold), '
-            . 'so it is received and paid by that branch petty cash holder.',
+        'receive_via_petty_cash' => 'This claim is Rp :amount, within the petty cash threshold for branch :branch (Rp :threshold), '
+            . 'so it does not need to be received here. The money comes out of petty cash: the branch petty cash holder '
+            . 'bundles it into a Petty Cash form, and this claim becomes paid when that form is disbursed.',
         'pay_via_petty_cash' => 'This claim is paid through a Petty Cash form, not from here. '
             . 'The petty cash holder of branch :branch creates the form, and this claim becomes paid when that form is disbursed.',
         'unreceive_locked' => 'This claim receipt cannot be reverted because it is already part of Petty Cash form :number. '
@@ -88,7 +89,7 @@ return [
         'only_received' => 'Only received claims can be reimbursed.',
 
 
-        'needs_bdv' => 'This claim has no Bank Disbursement Voucher yet, so it cannot be reimbursed. Raise a BDV for it first -- the BDV is the payment document. Marking it paid now would close that door: a paid claim can no longer be raised into a BDV.',
+        'needs_other_payment' => 'This claim has no Other Payment yet, so it cannot be reimbursed. Raise a Other Payment for it first -- the Other Payment is the payment document. Marking it paid now would close that door: a paid claim can no longer be raised into a Other Payment.',
         'forbidden' => 'You do not have permission to mark a claim as reimbursed.',
         'only_approved' => 'Only approved claims can be reimbursed.',
         'success' => 'Claim marked as reimbursed.',

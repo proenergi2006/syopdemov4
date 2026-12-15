@@ -56,7 +56,7 @@ class WarnLowPettyCashBalance extends Command
 
         $sedangTopup = PettyCashTopup::query()
             ->whereIn('petty_cash_ceiling_id', $plafon->pluck('id')->all())
-            ->whereIn('status', [PettyCashTopup::STATUS_DRAFT, PettyCashTopup::STATUS_IN_PROGRESS])
+            ->whereIn('status', PettyCashTopup::statusBerjalan())
             ->pluck('petty_cash_ceiling_id')
             ->map(fn ($id): int => (int) $id)
             ->all();
@@ -112,7 +112,7 @@ class WarnLowPettyCashBalance extends Command
             */
             Log::warning('[Petty Cash] Cabang bersaldo menipis tanpa pemegang kas kecil', [
                 'cabang' => $tanpaPemegang,
-                'keterangan' => 'Beri permission petty_cash.create kepada seseorang di cabang tersebut.',
+                'keterangan' => 'Beri permission petty_cash.holder kepada seseorang di cabang tersebut.',
             ]);
         }
 

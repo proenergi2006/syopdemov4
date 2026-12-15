@@ -2550,6 +2550,26 @@ class BusinessTripController extends Controller
                 $cakupan->whereRaw('1 = 0');
             });
 
+            /*
+            | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+            |
+            | Cakupan membatasi data ORANG LAIN yang boleh dilihat. Ia tidak
+            | pernah dimaksudkan menyembunyikan dokumen yang dibuat akunnya
+            | sendiri -- dan dulu ia melakukannya: pemohon bercakupan
+            | OWN_CABANG yang membuat dokumen untuk cabang lain kehilangan
+            | dokumennya sendiri dari daftar begitu disimpan, tanpa cara
+            | menemukannya kembali.
+            |
+            | NONE sengaja tidak ikut: cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission.
+            |
+            | Lihat AppSupportPettyCashVisibility::applyScopeOnly(), yang
+            | menjawab hal yang sama untuk Petty Cash dan Top Up.
+            */
+            if ($scope !== 'NONE' && $user->id) {
+                $boleh->orWhere('business_trips.created_by', $user->id);
+            }
+
             $boleh->orWhereHas('approvals', function ($approval) use ($user, $context): void {
                 $approval->where(function ($penyetuju) use ($user, $context): void {
                     $penyetuju->where(function ($perOrang) use ($user): void {

@@ -952,12 +952,12 @@ onMounted(async () => {
             sm="6"
             md="3"
           >
-            <VTextField
+            <AppDateTimePicker
               v-model="selectedDate"
-              type="date"
               :label="t('dashboard.cashAdvanceRealization.filters.pickDate')"
               density="compact"
               hide-details
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             />
           </VCol>
 
@@ -1012,12 +1012,12 @@ onMounted(async () => {
               sm="6"
               md="3"
             >
-              <VTextField
+              <AppDateTimePicker
                 v-model="startDate"
-                type="date"
                 :label="t('dashboard.cashAdvanceRealization.filters.startDate')"
                 density="compact"
                 hide-details
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 
@@ -1026,12 +1026,12 @@ onMounted(async () => {
               sm="6"
               md="3"
             >
-              <VTextField
+              <AppDateTimePicker
                 v-model="endDate"
-                type="date"
                 :label="t('dashboard.cashAdvanceRealization.filters.endDate')"
                 density="compact"
                 hide-details
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
           </template>

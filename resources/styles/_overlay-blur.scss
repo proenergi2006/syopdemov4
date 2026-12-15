@@ -1,0 +1,100 @@
+/*
+|--------------------------------------------------------------------------
+| Latar kabur di belakang setiap dialog dan setiap penegasan
+|--------------------------------------------------------------------------
+| SATU TEMPAT UNTUK SELURUH APLIKASI.
+|
+| Kaburnya tidak dipasang per halaman dan tidak menunggu komponen tertentu
+| dipakai. Ia menempel pada lapisan gelap yang memang sudah dibuat sendiri
+| oleh Vuetify dan SweetAlert2 setiap kali sesuatu terbuka di atas halaman.
+|
+| Akibatnya 65 berkas yang hari ini sudah memakai VDialog langsung ikut tanpa
+| satu pun di antaranya disentuh, dan modul yang dibuat bulan depan ikut tanpa
+| perlu mengingat apa-apa. Tidak ada yang bisa lupa memakai sesuatu yang
+| memang tidak perlu dipakai.
+|
+| KENAPA opacity-NYA DINAIKKAN MENJADI 1
+|
+| Vuetify memberi scrim-nya `opacity: 32%`. Sebuah elemen yang tembus pandang
+| ikut memudarkan backdrop-filter miliknya sendiri: kaburnya dihitung, lalu
+| hasilnya dicampur kembali dengan 68% gambar asli yang masih tajam, sehingga
+| yang terlihat hanya kabur samar -- dan makin besar angka blur-nya, makin
+| sia-sia. Jadi warnanya dipindahkan ke rgba(), tingkat gelapnya tetap sama,
+| dan elemennya sendiri dibuat pekat supaya kaburnya utuh.
+|
+| Transisi muncul/menghilangnya tidak rusak: kelas fade milik Vuetify memakai
+| `opacity: 0 !important`, yang tetap menang atas nilai di berkas ini.
+|
+| YANG SENGAJA TIDAK IKUT
+|
+| Menu, tooltip, dan select tidak punya scrim, jadi tidak tersentuh. Laci
+| navigasi memakai kelasnya sendiri (.v-navigation-drawer__scrim), juga tidak
+| tersentuh -- membuat seluruh halaman kabur hanya karena sidebar dibuka di
+| layar kecil bukan yang diminta.
+|--------------------------------------------------------------------------
+*/
+
+:root {
+  /*
+  | Kuat-lemah kaburnya. Ubah DI SINI, berlaku ke seluruh aplikasi.
+  | 6px cukup untuk memisahkan dua lapisan tanpa membuat tabel di belakangnya
+  | menjadi bubur -- angka besar terlihat mengesankan sekali, lalu melelahkan.
+  */
+  --app-overlay-blur: 6px;
+
+  /*
+  | Tingkat gelap lapisannya. 0.32 adalah angka bawaan Vuetify, dipertahankan
+  | supaya satu-satunya yang berubah dari tampilan hari ini adalah kaburnya.
+  */
+  --app-overlay-tint: 0.32;
+}
+
+/*
+| 1. Dialog Vuetify -- VDialog di 65 berkas, dan apa pun lain yang memakai
+|    scrim.
+|
+| Ditulis sebagai ".v-overlay > .v-overlay__scrim", bukan ".v-overlay__scrim"
+| saja. Vuetify memberi nilainya lewat satu kelas, jadi aturan berkekuatan
+| sama hanya menang karena dimuat belakangan -- dan hari ini memang begitu
+| (plugins/vuetify/index.ts dimuat di baris 8 main.ts, styles.scss di baris
+| 13). Urutan itu benar karena kebetulan, dan kebetulan tidak perlu
+| dipertahankan: dengan dua kelas, aturannya menang di urutan apa pun.
+| Kalau tidak, yang hilang adalah kaburnya saja -- tampilannya tetap jalan,
+| tidak ada yang error, dan tidak ada yang tahu sampai ada yang memandangi
+| layar dan merasa ada yang kurang.
+*/
+.v-overlay > .v-overlay__scrim {
+  background: rgba(var(--v-theme-on-surface), var(--app-overlay-tint));
+  backdrop-filter: blur(var(--app-overlay-blur));
+  opacity: 1;
+  -webkit-backdrop-filter: blur(var(--app-overlay-blur));
+}
+
+/*
+| 2. Penegasan SweetAlert2 -- showConfirmAlert(), showDeleteConfirm(),
+|    showLoadingAlert(), dan seluruh turunannya.
+|
+| Dua keadaan dikecualikan lewat kelas yang dipasang SweetAlert di <body>:
+| swal2-no-backdrop (sengaja tanpa lapisan gelap) dan swal2-toast-shown
+| (toast di sudut layar, bukan pertanyaan yang menghentikan pekerjaan).
+|
+| Penegasan yang terbuka DI ATAS sebuah VDialog akan mengaburkan dialog itu
+| juga. Itu memang yang diinginkan: yang ditanyakan berada paling depan, dan
+| yang ditunda ikut mundur.
+*/
+body:not(.swal2-no-backdrop):not(.swal2-toast-shown) .swal2-container {
+  backdrop-filter: blur(var(--app-overlay-blur));
+  transition: backdrop-filter 0.15s, background-color 0.15s;
+  -webkit-backdrop-filter: blur(var(--app-overlay-blur));
+}
+
+/*
+| Peramban yang tidak mengenal backdrop-filter tidak boleh berakhir dengan
+| lapisan yang justru LEBIH terang daripada sebelumnya -- di sana kaburnya
+| tidak ada, jadi pemisahnya hanya tinggal gelapnya, dan gelapnya dinaikkan.
+*/
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  :root {
+    --app-overlay-tint: 0.48;
+  }
+}

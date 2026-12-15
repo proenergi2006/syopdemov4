@@ -102,11 +102,12 @@ class PettyCashLedgerService
     }
 
     /**
-     * Pencairan petty cash: uang keluar dari kas.
+     * Uang keluar dari kas kecil, saat pemohon menyatakan sudah menerimanya.
      *
      * Mengembalikan null bila saldonya tidak cukup -- pemanggil yang
      * membatalkan transaksinya dan menyampaikan pesannya, karena hanya ia
-     * yang tahu harus menjawab apa kepada siapa.
+     * yang tahu harus menjawab apa kepada siapa. Khususnya: boleh tidaknya
+     * angka saldonya ikut disebut di pesan itu.
      */
     public function recordDisbursement(
         PettyCashCeiling $ceiling,
@@ -131,19 +132,19 @@ class PettyCashLedgerService
             amount: -$nominal,
             referenceType: PettyCashLedger::REFERENCE_PETTY_CASH,
             referenceId: $pettyCash->id,
-            notes: 'Pencairan ' . $pettyCash->petty_cash_number,
+            notes: 'Uang diterima pemohon atas ' . $pettyCash->petty_cash_number,
             user: $user,
             sudahDikunci: true,
         );
     }
 
     /**
-     * Pembalikan pencairan: uangnya kembali ke kas.
+     * Pembalikan pengeluaran: uangnya kembali ke kas.
      *
      * Belum dipakai jalur mana pun hari ini -- pembatalan petty cash hanya
-     * diizinkan sebelum pencairan. Disediakan karena bentuknya sudah jelas
-     * sekarang, dan karena pembalikan yang dibutuhkan mendadak tanpa tempat
-     * untuk mencatatnya akan dikerjakan lewat SQL langsung.
+     * diizinkan sebelum uangnya diterima. Disediakan karena bentuknya sudah
+     * jelas sekarang, dan karena pembalikan yang dibutuhkan mendadak tanpa
+     * tempat untuk mencatatnya akan dikerjakan lewat SQL langsung.
      */
     public function recordReversal(
         PettyCashCeiling $ceiling,
@@ -157,7 +158,7 @@ class PettyCashLedgerService
             amount: (float) $pettyCash->total_amount,
             referenceType: PettyCashLedger::REFERENCE_PETTY_CASH,
             referenceId: $pettyCash->id,
-            notes: $notes ?: 'Pembalikan pencairan ' . $pettyCash->petty_cash_number,
+            notes: $notes ?: 'Pembalikan pengeluaran ' . $pettyCash->petty_cash_number,
             user: $user,
         );
     }
@@ -185,7 +186,7 @@ class PettyCashLedgerService
      * Penyesuaian manual oleh Finance.
      *
      * Jalan keluar untuk keadaan yang tidak punya dokumen: selisih hasil
-     * hitung fisik, atau pencairan keliru yang sudah tidak bisa dibatalkan.
+     * hitung fisik, atau pengeluaran keliru yang sudah tidak bisa dibatalkan.
      * Alasannya WAJIB, karena baris tanpa dokumen hanya bisa dipertanggung
      * jawabkan oleh keterangannya.
      */
@@ -204,6 +205,73 @@ class PettyCashLedgerService
             notes: $notes,
             user: $user,
         );
+    }
+
+    /**
+     * Nomor dokumen di balik tiap baris mutasi.
+     *
+     * reference_id adalah id angka, dan angka itu tidak berarti apa-apa bagi
+     * yang membaca riwayatnya. Yang ia cari adalah nomor dokumennya -- nomor
+     * yang bisa ia cocokkan dengan kertas di mejanya dan ia cari di daftar.
+     *
+     * Nomornya memang ikut tersebut di dalam notes, tetapi di sana ia bagian
+     * dari kalimat bebas: tidak bisa dijadikan tautan, tidak bisa disalin
+     * sendiri, dan berubah artinya begitu kalimatnya diubah seseorang.
+     *
+     * DIKUMPULKAN SEKALIGUS, bukan per baris. Riwayat 50 baris yang mencari
+     * nomornya satu per satu adalah 50 kueri untuk satu layar.
+     *
+     * @param  IlluminateSupportCollection<int, PettyCashLedger>  $mutasi
+     * @return array<string, string>  "TIPE#id" => nomor dokumen
+     */
+    public function referenceNumbers($mutasi): array
+    {
+        $idPettyCash = [];
+        $idTopup = [];
+
+        foreach ($mutasi as $baris) {
+            if ($baris->reference_id === null) {
+                continue;
+            }
+
+            if ($baris->reference_type === PettyCashLedger::REFERENCE_PETTY_CASH) {
+                $idPettyCash[] = (int) $baris->reference_id;
+            }
+
+            if ($baris->reference_type === PettyCashLedger::REFERENCE_TOPUP) {
+                $idTopup[] = (int) $baris->reference_id;
+            }
+        }
+
+        $peta = [];
+
+        if ($idPettyCash !== []) {
+            /*
+            | withTrashed: dokumen yang sudah dihapus tetap punya baris mutasi,
+            | dan uangnya tetap pernah bergerak. Riwayat yang kehilangan
+            | nomornya justru pada dokumen yang dihapus adalah riwayat yang
+            | paling tidak bisa dipertanggungjawabkan.
+            */
+            foreach (
+                PettyCash::withTrashed()
+                    ->whereIn('id', array_unique($idPettyCash))
+                    ->pluck('petty_cash_number', 'id') as $id => $nomor
+            ) {
+                $peta[PettyCashLedger::REFERENCE_PETTY_CASH . '#' . $id] = $nomor;
+            }
+        }
+
+        if ($idTopup !== []) {
+            foreach (
+                PettyCashTopup::withTrashed()
+                    ->whereIn('id', array_unique($idTopup))
+                    ->pluck('topup_number', 'id') as $id => $nomor
+            ) {
+                $peta[PettyCashLedger::REFERENCE_TOPUP . '#' . $id] = $nomor;
+            }
+        }
+
+        return $peta;
     }
 
     /*

@@ -85,7 +85,7 @@ return [
         'only_received' => 'Hanya FPU yang sudah diterima yang dapat dicairkan.',
 
 
-        'needs_bdv' => 'FPU ini belum punya Bank Disbursement Voucher, jadi belum bisa dicairkan. Terbitkan BDV atas FPU ini lebih dulu -- BDV itulah dokumen pencairannya. Menandainya cair sekarang justru menutup pintunya: FPU yang sudah dicairkan tidak bisa lagi diangkat menjadi BDV.',
+        'needs_other_payment' => 'FPU ini belum punya Other Payment, jadi belum bisa dicairkan. Terbitkan Other Payment atas FPU ini lebih dulu -- Other Payment itulah dokumen pencairannya. Menandainya cair sekarang justru menutup pintunya: FPU yang sudah dicairkan tidak bisa lagi diangkat menjadi Other Payment.',
         'forbidden' => 'Anda tidak memiliki akses untuk mencairkan FPU.',
         'only_approved' => 'Hanya FPU berstatus approved yang dapat dicairkan.',
         'success' => 'FPU berhasil ditandai sudah dibayarkan.',

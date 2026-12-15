@@ -3,11 +3,13 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import axios from '@axios'
 import {
+  closeAlert,
   showConfirmAlert,
   showErrorToast,
+  showLoadingAlert,
   showSuccessToast,
 } from '@/utils/alert'
-import { getApiErrorMessage } from '@/utils/apiHelper'
+import { getApiErrorMessage, getApiSuccessMessage } from '@/utils/apiHelper'
 import { usePermissionStore } from '@/stores/permission'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
 
@@ -59,6 +61,13 @@ interface Opsi {
 
 const { t } = useI18n()
 const permissionStore = usePermissionStore()
+
+/*
+| Penanda wajib isi, ditempelkan ke teks labelnya. Lihat layar Other Payment: isian
+| yang dibungkus AppDateTimePicker tidak meneruskan slot label, jadi hanya
+| lewat teks penandanya bisa seragam di seluruh isian.
+*/
+const labelWajib = (kunci: string): string => `${t(kunci)} *`
 
 const ENDPOINT = '/fund-request/petty-cash-ceilings'
 
@@ -142,6 +151,21 @@ const saving = ref(false)
 const editing = ref<CeilingRow | null>(null)
 
 /*
+| Penanda plafon pada kalimat dialog konfirmasinya.
+|
+| Plafon tidak bernomor dokumen; yang membedakan satu plafon dari yang lain
+| adalah cabang dan departmentnya, jadi itulah yang disebutkan. Tanpa ini,
+| dialognya berbunyi "plafon ini" -- dan di daftar berisi belasan cabang,
+| "ini" adalah satu-satunya hal yang tidak bisa dipastikan pembacanya.
+*/
+const namaPlafon = (row: CeilingRow | null): string => {
+  if (!row)
+    return '-'
+
+  return [row.branch, row.department].filter(Boolean).join(' - ') || '-'
+}
+
+/*
  * Plafon dimulai KOSONG, bukan 0.
  *
  * Nol adalah angka yang sudah diisi, dan angka yang sudah diisi berarti
@@ -211,20 +235,39 @@ const save = async (): Promise<void> => {
   if (!formValid.value)
     return
 
+  const konfirmasi = await showConfirmAlert({
+    title: editing.value
+      ? t('pettyCash.ceiling.updateConfirm.title')
+      : t('pettyCash.ceiling.saveConfirm.title'),
+    text: editing.value
+      ? t('pettyCash.ceiling.updateConfirm.text', { nama: namaPlafon(editing.value) })
+      : t('pettyCash.ceiling.saveConfirm.text'),
+    confirmButtonText: editing.value
+      ? t('pettyCash.ceiling.updateConfirm.button')
+      : t('pettyCash.ceiling.saveConfirm.button'),
+    cancelButtonText: t('common.actions.cancel'),
+  })
+
+  if (!konfirmasi?.isConfirmed)
+    return
+
   saving.value = true
 
   try {
-    if (editing.value) {
-      await axios.put(`${ENDPOINT}/${editing.value.public_id}`, {
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const jawaban = editing.value
+      ? await axios.put(`${ENDPOINT}/${editing.value.public_id}`, {
         ceiling_amount: form.ceiling_amount,
         claim_threshold: form.claim_threshold,
         warning_percentage: form.warning_percentage,
         is_active: form.is_active,
         notes: form.notes || null,
       })
-    }
-    else {
-      await axios.post(ENDPOINT, {
+      : await axios.post(ENDPOINT, {
         branch_id: form.branch_id,
         department_id: form.department_id,
         ceiling_amount: form.ceiling_amount,
@@ -232,21 +275,24 @@ const save = async (): Promise<void> => {
         warning_percentage: form.warning_percentage,
         notes: form.notes || null,
       })
-    }
+
+    closeAlert()
 
     dialog.value = false
 
     showSuccessToast({
       title: t('common.alert.success'),
-      text: t('pettyCash.ceiling.saved'),
+      text: getApiSuccessMessage(jawaban, t('pettyCash.ceiling.saved')),
     })
 
     await fetchRows()
   }
   catch (error: unknown) {
+    closeAlert()
+
     showErrorToast({
       title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('pettyCash.ceiling.loadFailed')),
+      text: getApiErrorMessage(error, t('pettyCash.ceiling.saveFailed')),
     })
   }
   finally {
@@ -257,26 +303,37 @@ const save = async (): Promise<void> => {
 const remove = async (row: CeilingRow): Promise<void> => {
   const konfirmasi = await showConfirmAlert({
     title: t('pettyCash.ceiling.deleteConfirm.title'),
-    text: t('pettyCash.ceiling.deleteConfirm.text'),
+    text: t('pettyCash.ceiling.deleteConfirm.text', { nama: namaPlafon(row) }),
+    confirmButtonText: t('pettyCash.ceiling.deleteConfirm.button'),
+    cancelButtonText: t('common.actions.cancel'),
   })
 
   if (!konfirmasi?.isConfirmed)
     return
 
   try {
-    await axios.delete(`${ENDPOINT}/${row.public_id}`)
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const jawaban = await axios.delete(`${ENDPOINT}/${row.public_id}`)
+
+    closeAlert()
 
     showSuccessToast({
       title: t('common.alert.success'),
-      text: t('pettyCash.ceiling.deleted'),
+      text: getApiSuccessMessage(jawaban, t('pettyCash.ceiling.deleted')),
     })
 
     await fetchRows()
   }
   catch (error: unknown) {
+    closeAlert()
+
     showErrorToast({
       title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('pettyCash.action.failed')),
+      text: getApiErrorMessage(error, t('pettyCash.ceiling.deleteFailed')),
     })
   }
 }
@@ -352,27 +409,46 @@ const saveAdjust = async (): Promise<void> => {
   if (!adjustFor.value || !adjustValid.value)
     return
 
+  const konfirmasi = await showConfirmAlert({
+    title: t('pettyCash.ceiling.adjustConfirm.title'),
+    text: t('pettyCash.ceiling.adjustConfirm.text', { nama: namaPlafon(adjustFor.value) }),
+    confirmButtonText: t('pettyCash.ceiling.adjustConfirm.button'),
+    cancelButtonText: t('common.actions.cancel'),
+  })
+
+  if (!konfirmasi?.isConfirmed)
+    return
+
   adjustSaving.value = true
 
   try {
-    await axios.patch(`${ENDPOINT}/${adjustFor.value.public_id}/adjust`, {
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const jawaban = await axios.patch(`${ENDPOINT}/${adjustFor.value.public_id}/adjust`, {
       amount: adjustForm.amount,
       notes: adjustForm.notes,
     })
+
+    closeAlert()
 
     adjustDialog.value = false
 
     showSuccessToast({
       title: t('common.alert.success'),
-      text: t('pettyCash.ceiling.adjusted'),
+      text: getApiSuccessMessage(jawaban, t('pettyCash.ceiling.adjusted')),
     })
 
     await fetchRows()
   }
   catch (error: unknown) {
+    closeAlert()
+
     showErrorToast({
       title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('pettyCash.action.failed')),
+      text: getApiErrorMessage(error, t('pettyCash.ceiling.adjustFailed')),
     })
   }
   finally {
@@ -656,7 +732,7 @@ onMounted(async () => {
                 <VSelect
                   v-model="form.branch_id"
                   :items="branchOptions"
-                  :label="t('pettyCash.ceiling.form.branch')"
+                  :label="labelWajib('pettyCash.ceiling.form.branch')"
                   :disabled="!!editing"
                 />
               </VCol>
@@ -668,7 +744,7 @@ onMounted(async () => {
                 <VSelect
                   v-model="form.department_id"
                   :items="departmentOptions"
-                  :label="t('pettyCash.ceiling.form.department')"
+                  :label="labelWajib('pettyCash.ceiling.form.department')"
                   :disabled="!!editing"
                 />
               </VCol>
@@ -680,7 +756,7 @@ onMounted(async () => {
                 <AppNumberField
                   v-model="form.ceiling_amount"
                   prefix="Rp"
-                  :label="t('pettyCash.ceiling.form.ceiling')"
+                  :label="labelWajib('pettyCash.ceiling.form.ceiling')"
                   :hint="t('pettyCash.ceiling.form.ceilingHint')"
                   persistent-hint
                 />
@@ -702,7 +778,7 @@ onMounted(async () => {
                 <AppNumberField
                   v-model="form.claim_threshold"
                   prefix="Rp"
-                  :label="t('pettyCash.ceiling.form.threshold')"
+                  :label="labelWajib('pettyCash.ceiling.form.threshold')"
                   :hint="t('pettyCash.ceiling.form.thresholdHint')"
                   :error-messages="ambangLebihBesar ? [t('pettyCash.ceiling.form.thresholdError')] : []"
                   persistent-hint
@@ -719,7 +795,7 @@ onMounted(async () => {
                   min="1"
                   max="100"
                   suffix="%"
-                  :label="t('pettyCash.ceiling.form.warning')"
+                  :label="labelWajib('pettyCash.ceiling.form.warning')"
                   :hint="t('pettyCash.ceiling.form.warningHint')"
                   persistent-hint
                 />
@@ -926,7 +1002,7 @@ onMounted(async () => {
               empty-as-zero
               prefix="Rp"
               class="mb-4"
-              :label="t('pettyCash.ceiling.adjust.amount')"
+              :label="labelWajib('pettyCash.ceiling.adjust.amount')"
               :hint="t('pettyCash.ceiling.adjust.amountHint')"
               persistent-hint
             />
@@ -934,7 +1010,7 @@ onMounted(async () => {
             <VTextarea
               v-model="adjustForm.notes"
               rows="3"
-              :label="t('pettyCash.ceiling.adjust.notes')"
+              :label="labelWajib('pettyCash.ceiling.adjust.notes')"
               :hint="t('pettyCash.ceiling.adjust.notesHint')"
               persistent-hint
             />

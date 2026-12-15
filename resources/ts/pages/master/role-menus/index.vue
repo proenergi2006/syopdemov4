@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, h, onMounted, ref, resolveComponent, watch } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Role = { id: number; nama: string; kode?: string }
 type MenuRow = { id: number; parent_id: number | null; name: string; icon?: string | null; order_no?: number | null }
@@ -148,6 +149,8 @@ const save = async () => {
 
   saving.value = true
   try {
+    showLoadingAlert()
+
     const menuIds = includeParents(checked.value)
     const { data } = await axios.post(API_BASE, { role_id: selectedRole.value, menu_ids: menuIds })
     notify(data?.message || 'Saved', 'success')
@@ -156,6 +159,8 @@ const save = async () => {
     console.error('[RoleMenus] save error:', e?.response?.status, e?.response?.data || e)
     notify(e?.response?.data?.message || 'Save failed', 'error')
   } finally {
+    closeAlert()
+
     saving.value = false
   }
 }

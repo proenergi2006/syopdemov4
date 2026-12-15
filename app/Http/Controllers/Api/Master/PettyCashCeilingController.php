@@ -304,6 +304,13 @@ class PettyCashCeilingController extends Controller
             ->orderByDesc('id')
             ->paginate($validated['per_page'] ?? 50);
 
+        /*
+        | Nomor dokumen di balik tiap baris. reference_id sendirian tidak
+        | berarti apa-apa bagi yang membacanya -- lihat keterangan di
+        | PettyCashLedgerService::referenceNumbers().
+        */
+        $nomor = $this->ledger->referenceNumbers($halaman->getCollection());
+
         return response()->json([
             'success' => true,
             'data' => $halaman->through(fn ($m) => [
@@ -312,6 +319,7 @@ class PettyCashCeilingController extends Controller
                 'balance_after' => (float) $m->balance_after,
                 'reference_type' => $m->reference_type,
                 'reference_id' => $m->reference_id,
+                'reference_number' => $nomor[$m->reference_type . '#' . $m->reference_id] ?? null,
                 'notes' => $m->notes,
                 'created_by' => $m->creator?->name,
                 'created_at' => $m->created_at,

@@ -89,8 +89,9 @@ return [
     |--------------------------------------------------------------------------
     */
     'petty_cash' => [
-        'receive_holder_only' => 'Claim ini bernominal Rp :amount, tidak melebihi ambang petty cash cabang :branch (Rp :threshold), '
-            . 'sehingga yang menerima dan membayarkannya adalah pemegang kas kecil cabang tersebut.',
+        'receive_via_petty_cash' => 'Claim ini bernominal Rp :amount, tidak melebihi ambang petty cash cabang :branch (Rp :threshold), '
+            . 'sehingga tidak perlu diterima di sini. Uangnya keluar dari kas kecil: pemegang kas kecil cabang tersebut '
+            . 'membundelnya ke formulir Petty Cash, dan claim ini otomatis menjadi dibayar saat formulir itu dicairkan.',
         'pay_via_petty_cash' => 'Claim ini dibayarkan lewat formulir Petty Cash, bukan dari sini. '
             . 'Pemegang kas kecil cabang :branch yang membuat formulirnya, dan claim ini otomatis menjadi dibayar saat formulir itu dicairkan.',
         'unreceive_locked' => 'Penerimaan Claim ini tidak bisa ditarik kembali karena sudah masuk formulir Petty Cash :number. '
@@ -103,7 +104,7 @@ return [
         'only_received' => 'Hanya Claim yang sudah diterima yang dapat dibayarkan.',
 
 
-        'needs_bdv' => 'Claim ini belum punya Bank Disbursement Voucher, jadi belum bisa dibayarkan. Terbitkan BDV atas Claim ini lebih dulu -- BDV itulah dokumen pembayarannya. Menandainya dibayar sekarang justru menutup pintunya: Claim yang sudah dibayar tidak bisa lagi diangkat menjadi BDV.',
+        'needs_other_payment' => 'Claim ini belum punya Other Payment, jadi belum bisa dibayarkan. Terbitkan Other Payment atas Claim ini lebih dulu -- Other Payment itulah dokumen pembayarannya. Menandainya dibayar sekarang justru menutup pintunya: Claim yang sudah dibayar tidak bisa lagi diangkat menjadi Other Payment.',
         'only_approved' => 'Hanya Claim berstatus approved yang dapat dibayarkan.',
         'success' => 'Claim berhasil ditandai sudah dibayarkan.',
         'failed' => 'Pembayaran Claim gagal diproses.',

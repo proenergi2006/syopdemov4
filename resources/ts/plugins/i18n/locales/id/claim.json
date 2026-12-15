@@ -209,6 +209,7 @@
             "edit": "Ubah",
             "notPaidBadge": "Belum Dibayarkan",
             "pay": "Tandai Sudah Dibayarkan",
+            "pettyCashOnlyBadge": "Lewat Petty Cash",
             "print": "Cetak PDF",
             "reject": "Tolak",
             "submit": "Ajukan",
@@ -362,12 +363,12 @@
     },
     "status": {
         "all": "Semua",
-        "approved": "Approved",
-        "cancelled": "Cancelled",
+        "approved": "Disetujui",
+        "cancelled": "Dibatalkan",
         "draft": "Draft",
-        "inProgress": "In Progress",
+        "inProgress": "Proses Approval",
         "paid": "Sudah Diganti",
-        "rejected": "Rejected",
+        "rejected": "Ditolak",
         "received": "Diterima",
         "needRevision": "Butuh Revisi"
     }

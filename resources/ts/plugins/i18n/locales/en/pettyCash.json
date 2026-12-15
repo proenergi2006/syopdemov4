@@ -44,6 +44,7 @@
       "columns": {
         "date": "Time",
         "type": "Type",
+        "document": "Document",
         "amount": "Amount",
         "balance": "Balance After",
         "notes": "Notes",
@@ -67,13 +68,32 @@
       "button": "Adjust Balance"
     },
     "deleteConfirm": {
-      "title": "Delete this branch ceiling?",
-      "text": "The ledger is kept. Small claims at this branch go back to the Finance route."
+      "title": "Delete Petty Cash Ceiling?",
+      "text": "The {nama} ceiling will be deleted and cannot be restored. The ledger is kept, and small claims at this branch go back to the Finance route.",
+      "button": "Yes, delete"
+    },
+    "saveConfirm": {
+      "title": "Save Petty Cash Ceiling?",
+      "text": "The petty cash ceiling will be set and takes effect immediately: small claims at this branch will be paid from its petty cash rather than through Finance.",
+      "button": "Yes, save"
+    },
+    "updateConfirm": {
+      "title": "Save Ceiling Changes?",
+      "text": "Your changes to the {nama} ceiling will be saved. The new claim threshold applies to the next petty cash form, while forms already in flight are unaffected.",
+      "button": "Yes, save"
+    },
+    "adjustConfirm": {
+      "title": "Adjust Petty Cash Balance?",
+      "text": "The {nama} petty cash balance will move immediately and the entry is written to the ledger under your name. An adjustment cannot be deleted, only offset by another one.",
+      "button": "Yes, adjust"
     },
     "loadFailed": "Failed to load petty cash ceilings.",
-    "saved": "Petty cash ceiling saved.",
-    "deleted": "Petty cash ceiling deleted.",
-    "adjusted": "Petty cash balance adjusted."
+    "saved": "Petty cash ceiling saved and now in effect.",
+    "saveFailed": "Failed to save the petty cash ceiling.",
+    "deleted": "Petty cash ceiling deleted. Small claims at this branch go back to the Finance route.",
+    "deleteFailed": "Failed to delete the petty cash ceiling.",
+    "adjusted": "Petty cash balance adjusted and written to the ledger.",
+    "adjustFailed": "Failed to save the balance adjustment."
   },
   "warningPanel": {
     "title": "Petty cash you hold",
@@ -83,9 +103,22 @@
     "runningTopup": "Top up {number} is in progress ({status}).",
     "pendingClaims": "{count} small claims are waiting to be paid.",
     "healthy": "Balance is still above the warning mark.",
+    "stateHealthy": "Healthy",
+    "stateTight": "Tight",
+    "stateLow": "Low",
+    "ofCeiling": "of the Rp {ceiling} ceiling",
+    "warningAt": "Warning threshold Rp {amount} ({percentage}%)",
+    "tightBody": "The balance is below the Rp {threshold} claim threshold, so no claim can be paid from this petty cash.",
+    "refresh": "Reload balance",
     "balance": "Balance",
     "ceiling": "Ceiling",
-    "threshold": "Claim threshold"
+    "threshold": "Claim threshold",
+    "heldTitle": "Not collected yet",
+    "heldSummary": "{count} document(s) · Rp {amount} held",
+    "heldEmpty": "Nothing is pending. The whole balance is usable.",
+    "availableLabel": "Usable right now",
+    "bandBody": "The balance is down to {percentage}% of the ceiling.",
+    "history": "Movement history"
   },
   "list": {
     "title": "Petty Cash",
@@ -97,6 +130,7 @@
     "branch": "Branch",
     "dateFrom": "From date",
     "dateTo": "To date",
+    "onlyMyApproval": "Only those awaiting my approval",
     "allStatus": "All statuses",
     "allBranch": "All branches",
     "columns": {
@@ -108,7 +142,7 @@
       "total": "Total",
       "status": "Status",
       "requester": "Requester",
-      "actions": "Actions"
+      "no": "No"
     },
     "claimCount": "{count} claims",
     "loadFailed": "Failed to load petty cash list.",
@@ -118,13 +152,32 @@
     "resetButton": "Reset Filters",
     "emptyTitle": "No petty cash yet",
     "emptySubtitle": "Rows appear here once a petty cash form is created.",
+    "preparedBy": "filed by {name}",
+    "menu": {
+      "waitingMyApprovalBadge": "Waiting for your approval",
+      "readyToReceiveBadge": "Cash ready to collect",
+      "print": "Print PDF"
+    },
+    "print": {
+      "loading": "Preparing the Petty Cash printout...",
+      "popupBlocked": "The browser blocked the popup. Please allow popups for this site.",
+      "windowClosed": "The print window was closed.",
+      "urlFailed": "Failed to create the print URL.",
+      "failed": "Failed to open the Petty Cash printout.",
+      "attachmentTitle": "Print document",
+      "attachmentCount": "The claims in this document have {count} receipts.",
+      "attachmentInclude": "Merge the claim receipts into one PDF",
+      "attachmentPdfNotice": "Image receipts are appended one per page, each labelled with the claim it belongs to. Receipts that are already PDFs cannot be merged — their names are still listed on the last page so they can be opened separately.",
+      "attachmentConfirm": "Print"
+    },
     "cannotCreate": {
       "title": "Cannot create a petty cash form yet",
-      "noPermission": "Your account does not hold the permission to create petty cash.",
-      "noCeiling": "You hold the permission, but none of the branches you can access has an active petty cash ceiling. The holder is the person at the branch who actually keeps the cash.",
+      "noPermission": "Your account does not hold the permission to request petty cash.",
+      "noCeiling": "You hold the permission, but none of the branches you can access has an active petty cash ceiling. Petty cash can only be requested at a branch that actually keeps cash.",
       "ceilingList": "Branches with an active ceiling: {branches}.",
       "noCeilingAtAll": "No branch has an active ceiling yet. Set one first under Master > Petty Cash Ceiling."
-    }
+    },
+    "department": "Department"
   },
   "form": {
     "createTitle": "New Petty Cash",
@@ -133,13 +186,44 @@
     "date": "Date",
     "subject": "Subject",
     "notes": "Notes",
+    "createSubtitle": "Choose the claims whose cash will be collected from the branch petty cash.",
+    "sectionDocument": "Form Details",
+    "back": "Back",
+    "branchLocked": "The branch cannot be changed once the form has been created.",
+    "searchClaim": "Search number, subject, requester, or department",
+    "selectAll": "Select all ({count})",
+    "unselectAll": "Clear the shown ones ({count})",
+    "selectAllScope": "Select all marks every claim matching the search, including those on other pages.",
+    "clearSelection": "Clear selection",
+    "noMatch": "No claim matches your search.",
+    "requester": "Requester",
+    "requesterPlaceholder": "Choose the claim requester",
+    "oneDepartmentRule": "One Petty Cash form covers one department only. This requester has claims across several departments — pick one, then tick the claims in that department.",
+    "department": "Department",
+    "departmentPlaceholder": "Choose the claim department",
+    "chooseDepartmentFirst": "Choose the department first to see the claims that can be submitted.",
+    "oneRequesterRule": "One Petty Cash form covers one requester only. Pick the requester first, then tick the claims of theirs to be collected.",
+    "chooseRequesterFirst": "Pick a requester first to see the claims that can be filed.",
+    "itemsMore": "+{count} more lines",
+    "itemsLess": "Collapse lines",
     "claims": "Claims being paid",
-    "claimsHint": "Only received claims within this branch threshold appear here.",
-    "noEligible": "No claims are ready to be paid from this branch petty cash.",
+    "claimsHint": "Only YOUR OWN received claims within this branch threshold appear here.",
+    "claimsHintThreshold": "Only YOUR OWN received claims of at most Rp {threshold} appear here. Anything larger is paid by Finance, not from the branch petty cash.",
+    "claimsTeamHint": "Your own claims plus the claims you may file on behalf of at this branch. Staff-level claims do not appear -- they must file their own petty cash.",
+    "claimsTeamHintThreshold": "Your own claims plus the claims you may file on behalf of at this branch, received and at most Rp {threshold}. Staff-level claims do not appear -- they must file their own petty cash.",
+    "noEligible": "None of your claims are ready to be collected from this branch petty cash.",
     "selected": "{count} claims selected",
+    "claimCount": "Claims selected",
     "totalSelected": "Selected total",
-    "balanceAfter": "Balance after disbursement",
-    "overBalance": "The selected total exceeds the petty cash balance. Select fewer claims or request a top up first.",
+    "availableBalance": "Available balance",
+    "heldShort": "Rp {amount} held · {count} document(s)",
+    "heldTitle": "Held balance",
+    "heldExplain": "The cash is still intact, but someone is already waiting for it.",
+    "heldInProgress": "Still in approval",
+    "heldApproved": "Approved, money not collected yet",
+    "balanceAfter": "Balance left after this",
+    "overBalance": "The selected total exceeds the available petty cash balance. Select fewer claims or request a top up first.",
+    "balanceCheckedOnSubmit": "The branch petty cash balance is checked when this form is submitted. If it is not enough, the submission is held and you can select fewer claims or wait for the branch petty cash to be topped up.",
     "claimColumns": {
       "number": "Claim Number",
       "date": "Date",
@@ -148,57 +232,137 @@
       "department": "Department",
       "amount": "Amount"
     },
-    "saved": "Petty cash saved.",
-    "saveFailed": "Failed to save petty cash."
+    "saveConfirm": {
+      "title": "Save Petty Cash?",
+      "text": "The petty cash will be saved as a draft with a temporary number and does not enter approval yet. The claims you ticked are locked to this form straight away and cannot be picked on another one.",
+      "button": "Yes, save"
+    },
+    "updateConfirm": {
+      "title": "Save Petty Cash Changes?",
+      "text": "Your changes to Petty Cash {nomor} will be saved. The claims inside are rearranged to match your last selection, and claims you released can be picked on another form again.",
+      "button": "Yes, save"
+    },
+    "saved": "Petty cash saved as a draft; it has not entered approval yet.",
+    "updated": "Petty cash changes saved.",
+    "saveFailed": "Failed to save the petty cash.",
+    "updateFailed": "Failed to save the petty cash changes.",
+    "maxTotalHint": "One Petty Cash may total at most {max}.",
+    "roomLeft": "{amount} room left of {max}",
+    "overMaxTotal": "The selection totals {total}, which is {over} over the {max} limit. Remove some claims, or split them into a separate form.",
+    "claimDoesNotFit": "Cannot be selected yet: this claim is {amount}, but only {remaining} of room is left. Unselect another claim first, or split them into a separate form.",
+    "selectAllStopped": "{count} claim(s) were left unchecked because they would push the total past the {max} limit. Claims are taken from the top down.",
+    "oneBranchRule": "One Petty Cash form covers a single branch only. This requester has claims in several branches — pick one, then tick the claims in that branch.",
+    "branchPlaceholder": "Pick the claim branch",
+    "branchFromRequester": "Follows the requester selected below.",
+    "branchFromRequesterEmpty": "Waiting for a requester",
+    "noRequesterMatch": "No matching requester"
   },
   "detail": {
     "title": "Petty Cash Detail",
     "claims": "Claims inside",
     "approvals": "Approval History",
+    "approvalsEmpty": "This document has no approval steps yet.",
     "ceiling": "Petty cash state",
-    "amountFrozen": "Frozen amount",
-    "amountNow": "Claim amount now",
-    "amountMismatch": "The claim amount changed after it entered this form. Check before disbursing.",
-    "loadFailed": "Failed to load petty cash detail."
+    "amountChanged": "This claim's value has since changed to Rp {now} after it was added to this petty cash form. The amount paid stays Rp {form}.",
+    "amountMismatch": "The claim amount changed after it entered this form. Check before the cash is collected.",
+    "claimsReleased": "The claims above have been released from this form, so they can still go into a new Petty Cash.",
+    "loadFailed": "Failed to load petty cash detail.",
+    "sectionDocument": "Form Details",
+    "sectionTimeline": "Document Journey",
+    "claimCount": "Claims",
+    "createdBy": "Entered by",
+    "notes": "Notes",
+    "noNotes": "No notes.",
+    "submittedAt": "Submitted",
+    "approvedAt": "Fully approved",
+    "receivedAt": "Money received",
+    "cancelledAt": "Cancelled",
+    "receiptNotes": "Receipt notes",
+    "cancellationNotes": "Cancellation reason",
+    "rejectionNotes": "Rejection reason",
+    "items": "Item details",
+    "itemsHint": "Click a claim row to open its item details.",
+    "itemsShow": "Show item details",
+    "itemsHide": "Hide item details",
+    "itemsEmpty": "This claim has no item details.",
+    "expandAll": "Expand all details",
+    "collapseAll": "Collapse all details",
+    "claimTotal": "Claim total",
+    "noClaims": "No claims are linked to this form."
   },
   "action": {
     "submit": "Submit",
     "approve": "Approve",
     "reject": "Reject",
-    "disburse": "Disburse",
+    "receive": "Receive Cash",
     "cancel": "Cancel",
     "detail": "Detail",
     "edit": "Edit",
     "delete": "Delete",
     "ledger": "Ledger",
     "adjust": "Adjust Balance",
-    "submitConfirm": {
-      "title": "Submit this petty cash?",
-      "text": "Its contents are checked again against the current state of the claims before entering approval."
+    "approveConfirm": {
+      "title": "Approve Petty Cash?",
+      "text": "Petty Cash {nomor} for Rp {nominal} will be approved in your name. If this is the final approval, the document is immediately ready for the requester to collect the cash.",
+      "button": "Yes, approve"
     },
-    "disburseConfirm": {
-      "title": "Disburse this petty cash?",
-      "text": "The ceiling is reduced and the claims inside are marked paid. Once disbursed, this form cannot be cancelled."
+    "rejectConfirm": {
+      "title": "Reject Petty Cash?",
+      "text": "Petty Cash {nomor} will be rejected and its journey ends here. The claims inside are released and can be used on another form. If you only want corrections, use Return for revision instead.",
+      "button": "Yes, reject"
+    },
+    "returnConfirm": {
+      "title": "Return Petty Cash to the requester?",
+      "text": "Petty Cash {nomor} goes back to the requester along with your reason. Existing signatures are discarded, and once corrected the document restarts approval from the first step.",
+      "button": "Yes, return it"
+    },
+    "submitConfirm": {
+      "title": "Submit Petty Cash?",
+      "text": "Petty Cash {nomor} will be submitted for approval and can no longer be changed. Its contents are checked again against the current state of the claims.",
+      "button": "Yes, submit"
+    },
+    "receiveConfirm": {
+      "title": "Receive Petty Cash?",
+      "text": "You confirm that you have received Rp {nominal} in cash from the branch petty cash holder for Petty Cash {nomor}. The petty cash balance is reduced, the claims inside are marked paid, and this confirmation cannot be undone.",
+      "button": "Yes, I have received it"
     },
     "cancelConfirm": {
-      "title": "Cancel this petty cash?",
-      "text": "The claims inside are released and can be used by another form. The ceiling is untouched since nothing was disbursed."
+      "title": "Cancel Petty Cash?",
+      "text": "Petty Cash {nomor} will be cancelled and the claims inside released. The petty cash balance is untouched since the cash has not been collected.",
+      "button": "Yes, cancel it"
     },
     "deleteConfirm": {
-      "title": "Delete this draft?",
-      "text": "The claims inside are released and can be selected again."
+      "title": "Delete Petty Cash?",
+      "text": "Petty Cash {nomor} will be deleted and cannot be restored. The claims inside are released and can be selected again.",
+      "button": "Yes, delete"
     },
     "rejectTitle": "Reject Petty Cash",
     "approveTitle": "Approve Petty Cash",
-    "disburseTitle": "Disburse Petty Cash",
+    "receiveTitle": "Receive Petty Cash",
     "cancelTitle": "Cancel Petty Cash",
     "notes": "Notes",
-    "notesRequired": "Reason (required)",
-    "disbursementNotes": "Disbursement notes",
+    "notesRequired": "Reason",
+    "receiptNotes": "Receipt notes",
     "confirm": "Continue",
     "close": "Close",
     "save": "Save",
-    "failed": "The action could not be processed."
+    "failed": "The action could not be processed.",
+    "success": {
+      "submit": "Petty cash submitted for approval.",
+      "approve": "Petty cash approved.",
+      "reject": "Petty cash rejected.",
+      "receive": "Receipt recorded. The petty cash balance is reduced and the claims inside are marked paid.",
+      "cancel": "Petty cash cancelled. The claims inside can be used on another form.",
+      "delete": "Petty cash deleted. The claims inside are released and can be selected again."
+    },
+    "failedOn": {
+      "submit": "The petty cash could not be submitted.",
+      "approve": "The petty cash could not be approved.",
+      "reject": "The petty cash could not be rejected.",
+      "receive": "The receipt could not be recorded. The petty cash balance is unchanged.",
+      "cancel": "The petty cash could not be cancelled.",
+      "delete": "The petty cash could not be deleted."
+    }
   },
   "topup": {
     "title": "Petty Cash Top Up",
@@ -206,6 +370,7 @@
     "addButton": "Request Top Up",
     "empty": "No top up requests yet.",
     "columns": {
+      "index": "No",
       "number": "Number",
       "date": "Date",
       "branch": "Branch",
@@ -216,38 +381,132 @@
       "requester": "Requester",
       "actions": "Actions"
     },
+    "balanceOfCeiling": "Balance {balance} of {ceiling} ceiling",
     "form": {
       "createTitle": "Request Petty Cash Top Up",
+      "createSubtitle": "The amount is computed by the system: ceiling minus balance. It is saved as a draft first.",
       "editTitle": "Edit Top Up Request",
+      "sectionBranch": "Petty cash branch",
       "branch": "Branch",
+      "branchLocked": "The branch cannot be changed once the document exists.",
+      "branchNoCeilingItem": "No ceiling set",
+      "branchNoCeiling": "This branch has no active petty cash ceiling yet, so a top up cannot be created for it. Set the ceiling first in Master Petty Cash Ceiling, or pick another branch.",
+      "branchNoCeilingBasis": "The petty cash list cannot be loaded: this branch has no ceiling set.",
+      "sectionBasis": "Top-up basis",
+      "rangeFrom": "From date",
+      "rangeTo": "To date",
+      "rangeHint": "The range is measured by the date the requester RECEIVED the money, not the date the petty cash form was created.",
+      "basisPickRange": "Pick a branch and a date range to see the petty cash that will be reimbursed.",
+      "basisEmpty": "No petty cash was received by its requester within that date range.",
+      "basisFailed": "Failed to load the petty cash list.",
+      "basisColNumber": "Petty Cash No.",
+      "basisColReceived": "Money received",
+      "basisColRequester": "Requester",
+      "basisColAmount": "Amount",
+      "basisClaimCount": "{n} claim(s)",
+      "basisCount": "{n} petty cash",
+      "basisTotal": "Total to top up",
+      "basisPreviewNote": "Display stage. This figure is not used when saving yet -- the saved amount is still the ceiling minus the balance.",
+      "sectionDoc": "Document details",
       "date": "Date",
       "subject": "Subject",
+      "subjectPlaceholder": "Petty cash replenishment",
       "notes": "Notes",
-      "computed": "Amount to be requested",
-      "computedHint": "Computed by the system: ceiling minus running balance. It cannot be typed.",
+      "notesPlaceholder": "Extra notes for the approvers (optional)",
       "ceiling": "Ceiling",
       "balance": "Current balance",
+      "willAdd": "To be added",
+      "threshold": "Warning threshold {percentage}%",
+      "computed": "Amount to be requested",
+      "computedHint": "Computed by the system: ceiling minus running balance. It cannot be typed.",
+      "fillsCeiling": "The current balance plus the top up stops exactly at the ceiling -- it never goes beyond it. The amount cannot be typed, and the system recalculates it when the document is submitted.",
       "full": "The petty cash balance is already full. Nothing needs to be added.",
       "running": "A top up request is already in progress for this branch: {number} ({status}). Finish or cancel that one first.",
-      "saved": "Top up request saved.",
-      "saveFailed": "Failed to save the top up request."
+      "noState": "This branch’s petty cash state could not be read, so the amount cannot be computed. Make sure the branch has an active petty cash ceiling, then try again.",
+      "saveConfirm": {
+        "title": "Save Top Up?",
+        "text": "The amount to be requested is {nominal} -- the ceiling minus the current petty cash balance. The document is saved as a draft and does not enter approval yet; the system recalculates the amount on submission, following the petty cash balance at that moment.",
+        "button": "Yes, save"
+      },
+      "updateConfirm": {
+        "title": "Save Top Up Changes?",
+        "text": "Your changes to Top Up {nomor} will be saved. The amount currently stands at {nominal} -- the ceiling minus the petty cash balance -- and the system still recalculates it on submission.",
+        "button": "Yes, save"
+      },
+      "saved": "Top up saved as a draft; it has not entered approval yet.",
+      "updated": "Top up changes saved.",
+      "saveFailed": "Failed to save the top up.",
+      "updateFailed": "Failed to save the top up changes."
     },
     "detail": {
+      "title": "Top Up Detail",
       "balanceNow": "Current balance",
-      "balanceDrift": "The balance has dropped again since this request was created. The approved amount will not restore the balance exactly to the ceiling."
+      "balanceDrift": "The balance has dropped again since this request was created. The approved amount will not restore the balance exactly to the ceiling.",
+      "added": "Added",
+      "notAdded": "Never added",
+      "basisPeriod": "Basis period",
+      "basisNotRecorded": "Not recorded",
+      "basisSection": "Petty cash within that period",
+      "basisNoneInRange": "No petty cash was received within that period.",
+      "basisRangeMissing": "This document never recorded a basis period, so its petty cash list cannot be rebuilt.",
+      "basisSumDiffers": "This list totals Rp {dasar}, while the saved amount is Rp {nominal}.",
+      "basisSumMatches": "This list totals the same as the saved amount.",
+      "createdAt": "Created at",
+      "rejectedAt": "Rejected",
+      "cancelledAt": "Cancelled",
+      "basisCollectedBy": "Collected by"
     },
     "action": {
+      "submitConfirm": {
+        "title": "Submit Top Up?",
+        "text": "Top Up {nomor} will be submitted for approval and can no longer be changed. The amount is recalculated against the current petty cash balance.",
+        "button": "Yes, submit"
+      },
+      "success": {
+        "submit": "Top up submitted for approval.",
+        "approve": "Top up approved.",
+        "reject": "Top up rejected.",
+        "cancel": "Top up cancelled.",
+        "delete": "Top up deleted.",
+        "return": "The Top Up was returned to its requester."
+      },
+      "failedOn": {
+        "submit": "The top up could not be submitted.",
+        "approve": "The top up could not be approved.",
+        "reject": "The top up could not be rejected.",
+        "cancel": "The top up could not be cancelled.",
+        "delete": "The top up could not be deleted.",
+        "return": "The Top Up could not be returned."
+      },
       "approveTitle": "Approve Top Up",
       "rejectTitle": "Reject Top Up",
       "cancelTitle": "Cancel Top Up",
+      "rejectConfirm": {
+        "title": "Reject Top Up?",
+        "text": "Top Up {nomor} will be rejected and its journey ends here. The petty cash balance does not increase.",
+        "button": "Yes, reject"
+      },
       "approveConfirm": {
-        "title": "Approve this top up?",
-        "text": "If this is the final approval, the petty cash balance increases immediately and the money is taken as sent."
+        "title": "Approve Top Up?",
+        "text": "Top Up {nomor} will be approved. If this is the final approval, the petty cash balance increases immediately and the money is taken as sent.",
+        "button": "Yes, approve"
       },
       "cancelConfirm": {
-        "title": "Cancel this top up request?",
-        "text": "A new request can be created once this one is cancelled."
-      }
+        "title": "Cancel this Top Up?",
+        "text": "Top Up {nomor} will be cancelled and never resubmitted. Its number has already been issued officially, so the document is kept along with your reason for cancelling. A new request can be raised afterwards.",
+        "button": "Yes, cancel it"
+      },
+      "deleteConfirm": {
+        "title": "Delete Top Up?",
+        "text": "Top Up {nomor} will be deleted and cannot be restored.",
+        "button": "Yes, delete"
+      },
+      "returnConfirm": {
+        "title": "Return this Top Up to its requester?",
+        "text": "Top Up {nomor} goes back to its requester along with your reason. Existing signatures are discarded, and once corrected the document restarts approval from the first step. Its number stays the same.",
+        "button": "Yes, return it"
+      },
+      "returnTitle": "Return Top Up"
     },
     "loadFailed": "Failed to load top up list.",
     "filtersTitle": "Top Up Filters",
@@ -265,9 +524,10 @@
   },
   "status": {
     "DRAFT": "Draft",
-    "IN PROGRESS": "In Approval",
+    "IN PROGRESS": "In Progress",
+    "NEED REVISION": "Needs Revision",
     "APPROVED": "Approved",
-    "DISBURSED": "Disbursed",
+    "RECEIVED": "Received",
     "REJECTED": "Rejected",
     "CANCELLED": "Cancelled"
   }

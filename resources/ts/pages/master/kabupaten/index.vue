@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, ref, watch } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type ProvinsiOpt = { id: number; nama: string; kode: string }
 type Kabupaten = {
@@ -197,6 +198,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (!payload.provinsi_id) {
       formErrors.value.provinsi_id = 'Provinsi wajib dipilih'
       notify('Validasi gagal, cek input', 'warning')
@@ -227,6 +230,8 @@ const save = async () => {
 
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   } finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }
@@ -236,6 +241,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/kabupaten/${deleteTarget.value.id}`)
     notify(`Kabupaten "${deleteTarget.value.nama}" berhasil dihapus`, 'success')
     closeDelete()
@@ -245,6 +252,8 @@ const confirmDelete = async () => {
     console.error('[Kabupaten] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

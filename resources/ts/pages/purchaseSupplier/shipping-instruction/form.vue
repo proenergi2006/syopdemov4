@@ -803,18 +803,18 @@ const activities = computed(() => {
             </VCol>
 
             <VCol cols="12" md="6">
-              <VTextField
+              <AppDateTimePicker
                v-model="form.eta_loading"
                 label="ETA Loading"
-                type="date"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 
             <VCol cols="12" md="6">
-              <VTextField
+              <AppDateTimePicker
                 v-model="form.eta_arrival"
                 label="ETA Arrival"
-                type="date"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
           </VRow>

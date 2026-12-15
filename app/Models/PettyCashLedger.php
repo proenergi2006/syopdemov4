@@ -45,10 +45,17 @@ class PettyCashLedger extends Model
     /* Saldo awal saat plafon dibuat. */
     public const ENTRY_OPENING = 'OPENING';
 
-    /* Petty cash dicairkan ADH -- uang keluar dari kas. */
+    /*
+    | Uang keluar dari kas kecil: pemohon menyatakan sudah menerimanya.
+    |
+    | Namanya tetap DISBURSEMENT walau yang memicunya bukan lagi pencairan
+    | oleh ADH. Dari sudut kas kecil yang terjadi memang pengeluaran, dan
+    | menambah jenis kedua yang artinya sama berarti setiap laporan
+    | pengeluaran kas kecil harus ingat menjumlahkan dua-duanya selamanya.
+    */
     public const ENTRY_DISBURSEMENT = 'DISBURSEMENT';
 
-    /* Pencairan dibatalkan, uangnya kembali ke kas. */
+    /* Pengeluaran dibatalkan, uangnya kembali ke kas. */
     public const ENTRY_REVERSAL = 'REVERSAL';
 
     /* Pengisian kembali disetujui. */

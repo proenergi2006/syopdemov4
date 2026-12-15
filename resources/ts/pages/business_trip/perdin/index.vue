@@ -12,7 +12,12 @@ import {
   showSuccessToast,
 } from '@/utils/alert'
 import { getApiErrorMessage } from '@/utils/apiHelper'
+import { usePolling } from '@core/composable/usePolling'
+import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { usePermissionStore } from '@/stores/permission'
+import { useNavigationStore } from '@/stores/navigation'
 import type { RevisionEntry } from '@/components/fund_request/revision'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
 
@@ -167,10 +172,23 @@ const { t, locale } = useI18n()
 const router = useRouter()
 const route = useRoute()
 const permissionStore = usePermissionStore()
+const navigationStore = useNavigationStore()
 
 const rows = ref<TripRow[]>([])
 const loading = ref(false)
 const loadError = ref(false)
+
+/*
+|--------------------------------------------------------------------------
+| Jam penyegaran daftar
+|--------------------------------------------------------------------------
+| Penyegaran senyap tidak memasang bilah pemuatan, jadi tanpa penanda apa pun
+| pembacanya tidak punya cara tahu angka di layar itu per kapan. Jamnya hanya
+| maju bila jawaban server benar-benar masuk; gagal menyegarkan membekukannya
+| dan kepala tabel langsung mengatakan datanya sudah basi.
+|--------------------------------------------------------------------------
+*/
+const { disegarkanPada, gagalBeruntun, jamSegar, tandaiBerhasil, tandaiGagal } = useRefreshStamp()
 
 const defaultAbilities = (): Abilities => ({
   can_view: false,
@@ -234,8 +252,12 @@ const buildParams = (): Record<string, unknown> => ({
   ...buildFilterParams(),
 })
 
-const fetchTrips = async (): Promise<void> => {
-  loading.value = true
+const fetchTrips = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
+
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -250,22 +272,74 @@ const fetchTrips = async (): Promise<void> => {
 
     totalData.value = Number(payload?.meta?.total ?? rows.value.length ?? 0)
     totalPage.value = Number(payload?.meta?.last_page ?? 1)
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   }
   catch (error: unknown) {
     loadError.value = true
 
-    showErrorToast({
-      title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('businessTrip.list.loadFailed')),
-    })
+    /*
+    | Senyap hanya berlaku untuk pengumumannya, bukan untuk kegagalannya:
+    | kegagalan pertama dalam satu rentetan tetap diberitahukan, sisanya
+    | ditahan supaya tab yang ditinggal berjam-jam tidak menumpuk toast.
+    |
+    | Daftarnya sendiri TIDAK dikosongkan: data yang masih terbaca lebih
+    | berguna daripada tabel yang mendadak kosong, dan basinya sudah ditandai
+    | jam penyegaran di kepala tabel.
+    */
+    if (tandaiGagal(diam)) {
+      showErrorToast({
+        title: t('common.alert.error'),
+        text: getApiErrorMessage(error, t('businessTrip.list.loadFailed')),
+      })
+    }
   }
   finally {
-    loading.value = false
+    if (!diam)
+      loading.value = false
   }
 }
 
-/* Setiap saringan yang ikut dikirim harus ikut memicu pengambilan ulang. */
-watch([currentPage, rowPerPage], fetchTrips)
+/*
+| Penyegaran berkala, senyap.
+|
+| Pemuatan pertama sudah dikerjakan onMounted, dan di sana ia bersyarat --
+| pembaca tanpa izin lihat tidak meminta apa-apa. Dibiarkan segera di sini,
+| permintaannya berangkat dua kali setiap halaman dibuka.
+*/
+/*
+| Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
+|
+| Begitu ada kabar baru untuk modul ini, daftarnya ikut disegarkan -- senyap,
+| dalam hitungan detik, tanpa halaman ini ikut bertanya ke server sesering
+| loncengnya. Kode modulnya yang diminta, bukan nama event-nya; lihat
+| useNotificationRefresh untuk alasannya.
+*/
+useNotificationRefresh('business_trip', () => fetchTrips({ diam: true }))
+
+/*
+| Jaring pengaman: 2 menit, bukan 30 detik.
+|
+| Tidak setiap perubahan mengirimi orang ini notifikasi, dan lonceng hanya
+| menembak saat jumlah yang BELUM DIBACA naik -- kabar yang sudah terbaca
+| duluan tidak menembakkan apa pun. Polling menutup celah itu; ia tidak perlu
+| cepat karena bukan dia lagi jalur utamanya.
+*/
+usePolling(() => fetchTrips({ diam: true }), {
+  interval: 120000,
+  immediate: false,
+})
+
+/*
+| Setiap saringan yang ikut dikirim harus ikut memicu pengambilan ulang.
+|
+| Pembungkus panah-nya bukan hiasan: watch mengirim nilai baru & lama sebagai
+| argumen, dan fetchTrips kini membaca argumen pertamanya sebagai opsi muat.
+*/
+watch([currentPage, rowPerPage], () => {
+  fetchTrips()
+})
 
 watch([searchQuery, statusFilter, departFrom, departTo], () => {
   currentPage.value = 1
@@ -891,7 +965,8 @@ const runAction = async (
 
     detailDialog.value = false
 
-    await fetchTrips()
+    await fetchTrips({ diam: true })
+    await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
     closeAlert()
@@ -1036,7 +1111,8 @@ const returnForRevision = async (): Promise<void> => {
       text: response.data?.message || t('common.revision.successFallback'),
     })
 
-    await fetchTrips()
+    await fetchTrips({ diam: true })
+    await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
     closeAlert()
@@ -1081,7 +1157,8 @@ const confirmReject = async (): Promise<void> => {
     rejectDialog.value = false
     detailDialog.value = false
 
-    await fetchTrips()
+    await fetchTrips({ diam: true })
+    await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
     closeAlert()
@@ -1138,7 +1215,8 @@ const confirmCancel = async (): Promise<void> => {
     cancelDialog.value = false
     detailDialog.value = false
 
-    await fetchTrips()
+    await fetchTrips({ diam: true })
+    await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
     closeAlert()
@@ -1591,6 +1669,12 @@ onMounted(async () => {
           </VBtn>
 
           <VSpacer />
+
+          <ListRefreshStamp
+            :at="disegarkanPada"
+            :time="jamSegar"
+            :failures="gagalBeruntun"
+          />
 
           <VChip
             v-if="loading"

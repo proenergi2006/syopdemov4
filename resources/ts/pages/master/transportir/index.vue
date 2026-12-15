@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, onMounted, ref, watch } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type CabangOption = { id: number; nama: string; kode?: string }
 type TransportirRow = {
@@ -175,6 +176,8 @@ const save = async () => {
 
   saving.value = true
   try {
+    showLoadingAlert()
+
     const payload = {
       nama_transportir: form.value.nama_transportir,
       nama_suplier: form.value.nama_suplier || null,
@@ -205,6 +208,8 @@ const save = async () => {
     console.error('save error:', e?.response?.status, e?.response?.data || e)
     notify(e?.response?.data?.message || 'Gagal simpan', 'error')
   } finally {
+    closeAlert()
+
     saving.value = false
   }
 }
@@ -214,12 +219,16 @@ const removeRow = async (row: TransportirRow) => {
   if (!ok) return
 
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/transportir/${row.id}`)
     notify('Deleted', 'success')
     await fetchList()
   } catch (e: any) {
     console.error('delete error:', e?.response?.status, e?.response?.data || e)
     notify('Gagal delete', 'error')
+  } finally {
+    closeAlert()
   }
 }
 

@@ -119,8 +119,8 @@ return [
         'time_start' => 'Start time',
         'time_end' => 'End time',
         'timezone' => 'Time zone',
-        /* BDV */
-        'bdv_number' => 'BDV Number',
+        /* Other Payment */
+        'other_payment_number' => 'Other Payment Number',
         'cash_bank_account_no' => 'Cash/Bank Account No.',
         'cash_bank_account_name' => 'Cash/Bank Account Name',
         'check_number' => 'Check Number',
@@ -132,7 +132,7 @@ return [
         'accurate_account_name' => 'Accurate Account Name',
         'document_type' => 'Document Type',
         'source_number' => 'Source Document Number',
-        'bdv_source_id' => 'Source Document of This Line',
+        'other_payment_source_id' => 'Source Document of This Line',
         'sort_order' => 'Order',
     ],
 

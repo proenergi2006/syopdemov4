@@ -205,41 +205,63 @@ class GoodsReceiveController extends Controller
             | Hanya GR dari PO seluruh department assignment user login
             |--------------------------------------------------------------------------
             */
-                if (empty($accessibleDepartmentIds)) {
-                    $query->whereRaw('1 = 0');
-                } else {
-                    $query->whereHas(
-                        'purchaseOrder',
-                        function ($poQuery) use ($accessibleDepartmentIds) {
-                            $poQuery->whereIn(
-                                'id_department',
-                                $accessibleDepartmentIds,
-                            );
-                        },
-                    );
-                }
+                $query->where(function ($cakupan) use ($accessibleDepartmentIds, $user): void {
+                    if (empty($accessibleDepartmentIds)) {
+                        $cakupan->whereRaw('1 = 0');
+                    } else {
+                        $cakupan->whereHas(
+                            'purchaseOrder',
+                            function ($poQuery) use ($accessibleDepartmentIds) {
+                                $poQuery->whereIn(
+                                    'id_department',
+                                    $accessibleDepartmentIds,
+                                );
+                            },
+                        );
+                    }
+
+                    /*
+                    | GR BUATAN SENDIRI SELALU TERLIHAT. Cakupan membatasi GR
+                    | ORANG LAIN; ia tidak pernah dimaksudkan menyembunyikan
+                    | dokumen dari pembuatnya. Lihat keterangan lengkapnya di
+                    | PettyCashVisibility::applyScopeOnly().
+                    |
+                    | Dibungkus kurung bersama cakupannya, supaya OR ini tidak
+                    | melepas penyaring pencarian dan status di luar sana.
+                    */
+                    if ($user->id) {
+                        $cakupan->orWhere('goods_receives.created_by', $user->id);
+                    }
+                });
             } elseif ($viewScope === 'OWN_CABANG') {
                 /*
             |--------------------------------------------------------------------------
             | Hanya GR dari PO seluruh cabang assignment user login
             |--------------------------------------------------------------------------
             */
-                if (empty($accessibleCabangIds)) {
-                    $query->whereRaw('1 = 0');
-                } else {
-                    $query->whereHas(
-                        'purchaseOrder',
-                        function ($poQuery) use ($accessibleCabangIds) {
-                            $poQuery->whereIn(
-                                'cabang',
-                                array_map(
-                                    'strval',
-                                    $accessibleCabangIds,
-                                ),
-                            );
-                        },
-                    );
-                }
+                $query->where(function ($cakupan) use ($accessibleCabangIds, $user): void {
+                    if (empty($accessibleCabangIds)) {
+                        $cakupan->whereRaw('1 = 0');
+                    } else {
+                        $cakupan->whereHas(
+                            'purchaseOrder',
+                            function ($poQuery) use ($accessibleCabangIds) {
+                                $poQuery->whereIn(
+                                    'cabang',
+                                    array_map(
+                                        'strval',
+                                        $accessibleCabangIds,
+                                    ),
+                                );
+                            },
+                        );
+                    }
+
+                    /* Lihat keterangan yang sama pada cabang OWN_DEPARTMENT. */
+                    if ($user->id) {
+                        $cakupan->orWhere('goods_receives.created_by', $user->id);
+                    }
+                });
             }
 
             /*

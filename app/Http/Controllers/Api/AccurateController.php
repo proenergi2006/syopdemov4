@@ -72,7 +72,7 @@ class AccurateController extends Controller
         |----------------------------------------------------------------------
         | Penyaring jenis akun
         |----------------------------------------------------------------------
-        | Dua arah, dan keduanya dipakai BDV:
+        | Dua arah, dan keduanya dipakai Other Payment:
         |
         |   account_type          hanya jenis ini   -- kolom Kas/Bank
         |   exclude_account_type  selain jenis ini  -- kolom akun per item

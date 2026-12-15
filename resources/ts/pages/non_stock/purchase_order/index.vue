@@ -20,6 +20,9 @@ import { useNativeDatePicker } from '@core/composable/useNativeDatePicker'
 import { useDeleteConfirm } from '@core/composable/useDeleteConfirm'
 import { formatDate, formatDecimalQty, formatNumberWithoutRp, formatStatusPKP, toTitleCase } from '@/utils/textFormatter'
 import { usePolling } from '@core/composable/usePolling'
+import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import ApprovalHistoryDialog from '@core/components/ApprovalHistoryPODialog.vue'
 import {
   type ModuleAbilities,
@@ -174,6 +177,15 @@ const totalData = ref(0)
 const totalPage = ref(1)
 
 const loadError = ref(false)
+
+/* Jam penyegaran terakhir. Keterangannya di useRefreshStamp. */
+const {
+  disegarkanPada,
+  gagalBeruntun,
+  jamSegar,
+  tandaiBerhasil,
+  tandaiGagal,
+} = useRefreshStamp()
 
 const detailDialog = ref(false)
 const detailError = ref('')
@@ -477,25 +489,18 @@ const paginationData = computed(() => {
 })
 
 const formatStatus = (status: string | null): string => {
-  if (!status)
-    return '-'
+  const normalized = String(status || '').trim().toUpperCase()
 
-  const normalized = String(status).toLowerCase()
+  const map: Record<string, string> = {
+    'DRAFT': t('purchaseOrder.status.DRAFT'),
+    'IN PROGRESS': t('purchaseOrder.status.IN PROGRESS'),
+    'APPROVED': t('purchaseOrder.status.APPROVED'),
+    'REJECTED': t('purchaseOrder.status.REJECTED'),
+    'NEED REVISION': t('purchaseOrder.status.NEED REVISION'),
+    'CANCELLED': t('purchaseOrder.status.CANCELLED'),
+  }
 
-  if (normalized === 'draft')
-    return 'Draft'
-  if (normalized === 'in progress')
-    return 'In Progress'
-  if (normalized === 'approved')
-    return 'Approved'
-  if (normalized === 'rejected')
-    return 'Rejected'
-  if (normalized === 'cancelled')
-    return 'Cancelled'
-  if (normalized === 'need revision')
-    return 'Needs Revision'
-
-  return status
+  return map[normalized] || (status || '-')
 }
 
 const formatStatusReceive = (status: string | null): string => {
@@ -570,12 +575,23 @@ const loadCurrentUser = async (): Promise<void> => {
   }
 }
 
-const handlePurchaseOrderRefresh = async (): Promise<void> => {
-  await fetchPurchaseOrders()
-}
+/* Saringan yang sedang aktif, dirangkai jadi parameter permintaan. */
+const paramDaftar = (): Record<string, unknown> => ({
+  search: searchQuery.value || undefined,
+  status: selectedStatus.value || undefined,
+  tanggal_mulai: tanggalMulai.value || undefined,
+  tanggal_selesai: tanggalSelesai.value || undefined,
+  waiting_my_approval: onlyWaitingMyApproval.value ? 1 : undefined,
+  page: currentPage.value,
+  per_page: rowPerPage.value,
+})
 
-const fetchPurchaseOrders = async (): Promise<void> => {
-  loading.value = true
+const fetchPurchaseOrders = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
+
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -585,15 +601,7 @@ const fetchPurchaseOrders = async (): Promise<void> => {
         headers: {
           Accept: 'application/json',
         },
-        params: {
-          search: searchQuery.value || undefined,
-          status: selectedStatus.value || undefined,
-          tanggal_mulai: tanggalMulai.value || undefined,
-          tanggal_selesai: tanggalSelesai.value || undefined,
-          waiting_my_approval: onlyWaitingMyApproval.value ? 1 : undefined,
-          page: currentPage.value,
-          per_page: rowPerPage.value,
-        },
+        params: paramDaftar(),
       },
     )
 
@@ -612,6 +620,9 @@ const fetchPurchaseOrders = async (): Promise<void> => {
     totalData.value = Number(meta?.total ?? rows.value.length ?? 0)
     totalPage.value = Number(meta?.last_page ?? 1)
     currentPage.value = Number(meta?.current_page ?? 1)
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   }
   catch (error: unknown) {
     const err = error as AxiosErrorShape
@@ -637,26 +648,55 @@ const fetchPurchaseOrders = async (): Promise<void> => {
       err,
     )
 
-    showErrorToast({
-      title: t('common.alert.error'),
-      text: getApiErrorMessage(
-        err,
-        t('purchaseOrder.list.toast.loadFailed'),
-      ),
-    })
+    if (tandaiGagal(diam)) {
+      showErrorToast({
+        title: t('common.alert.error'),
+        text: getApiErrorMessage(
+          err,
+          t('purchaseOrder.list.toast.loadFailed'),
+        ),
+      })
+    }
 
-    rows.value = []
-    totalData.value = 0
-    totalPage.value = 1
+    /*
+    | Penyegaran senyap TIDAK mengosongkan tabel: ia akan menghapus data yang
+    | masih benar dan masih terbaca, tanpa ada yang menyentuh apa pun. Yang basi
+    | lebih berguna daripada yang lenyap, dan basinya sudah ditandai jam
+    | penyegaran di kepala tabel.
+    */
+    if (!diam) {
+      rows.value = []
+      totalData.value = 0
+      totalPage.value = 1
+    }
   }
   finally {
-    loading.value = false
+    if (!diam)
+      loading.value = false
   }
 }
 
 // UsePolling
-usePolling(fetchPurchaseOrders, {
-  interval: 30000,
+/*
+| Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
+|
+| Begitu ada kabar baru untuk modul ini, daftarnya ikut disegarkan -- senyap,
+| dalam hitungan detik, tanpa halaman ini ikut bertanya ke server sesering
+| loncengnya. Kode modulnya yang diminta, bukan nama event-nya; lihat
+| useNotificationRefresh untuk alasannya.
+*/
+useNotificationRefresh('purchase_order', () => fetchPurchaseOrders({ diam: true }))
+
+/*
+| Jaring pengaman: 2 menit, bukan 30 detik.
+|
+| Tidak setiap perubahan mengirimi orang ini notifikasi, dan lonceng hanya
+| menembak saat jumlah yang BELUM DIBACA naik -- kabar yang sudah terbaca
+| duluan tidak menembakkan apa pun. Polling menutup celah itu; ia tidak perlu
+| cepat karena bukan dia lagi jalur utamanya.
+*/
+usePolling(() => fetchPurchaseOrders({ diam: true }), {
+  interval: 120000,
 })
 
 const calcPOTotal = (items: any[] = []) => {
@@ -736,7 +776,7 @@ const returnForRevision = async (): Promise<void> => {
       text: response.data?.message || t('common.revision.successFallback'),
     })
 
-    await fetchPurchaseOrders()
+    await fetchPurchaseOrders({ diam: true })
   }
   catch (error: unknown) {
     closeAlert()
@@ -807,7 +847,7 @@ const rejectPurchaseOrder = async (): Promise<void> => {
       text: response.data?.message || t('purchaseOrder.list.toast.rejectSuccessFallback', { nomor: target.nomor_po }),
     })
 
-    await fetchPurchaseOrders()
+    await fetchPurchaseOrders({ diam: true })
     await navigationStore.refreshBadges()
 
     // refresh modal detail jika sedang terbuka untuk PO ini
@@ -896,7 +936,7 @@ const cancelPurchaseOrder = async (): Promise<void> => {
       text: response.data?.message || t('purchaseOrder.list.toast.cancelSuccessFallback', { nomor: target.nomor_po }),
     })
 
-    await fetchPurchaseOrders()
+    await fetchPurchaseOrders({ diam: true })
     await navigationStore.refreshBadges()
 
     // refresh modal detail jika sedang terbuka untuk PO ini
@@ -1510,7 +1550,7 @@ const openDelete = async (row: any): Promise<void> => {
         text: t('purchaseOrder.list.toast.deleteSuccessFallback', { nomor: row.nomor_po }),
       })
 
-      await fetchPurchaseOrders()
+      await fetchPurchaseOrders({ diam: true })
 
       return
     }
@@ -1563,7 +1603,7 @@ const submitPurchaseOrder = async (): Promise<void> => {
       text: t('purchaseOrder.list.toast.submitSuccessFallback', { nomor: selectedPo.value.nomor_po }),
     })
 
-    await fetchPurchaseOrders()
+    await fetchPurchaseOrders({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1707,7 +1747,7 @@ const approvePurchaseOrder = async (): Promise<void> => {
      */
     pendingAction.value = null
 
-    await fetchPurchaseOrders()
+    await fetchPurchaseOrders({ diam: true })
     await navigationStore.refreshBadges()
 
     /*
@@ -1806,8 +1846,6 @@ onMounted(async () => {
   await fetchPurchaseOrders()
   await loadCurrentUser()
 
-  window.addEventListener('purchase-order:refresh', handlePurchaseOrderRefresh)
-
   fetchPurchaseOrders()
 
   window.addEventListener('resize', resizeSignatureCanvas)
@@ -1839,7 +1877,6 @@ onMounted(async () => {
 })
 onBeforeUnmount(() => {
   window.removeEventListener('resize', resizeSignatureCanvas)
-  window.removeEventListener('purchase-order:refresh', handlePurchaseOrderRefresh)
 })
 </script>
 
@@ -1909,7 +1946,7 @@ onBeforeUnmount(() => {
               :label="t('purchaseOrder.list.filters.startDate')"
               density="compact"
               clearable
-              :config="{ dateFormat: 'Y-m-d' }"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             />
           </VCol>
 
@@ -1922,7 +1959,7 @@ onBeforeUnmount(() => {
               :label="t('purchaseOrder.list.filters.endDate')"
               density="compact"
               clearable
-              :config="{ dateFormat: 'Y-m-d' }"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             />
           </VCol>
 
@@ -2020,6 +2057,13 @@ onBeforeUnmount(() => {
         </VBtn>
 
         <VSpacer />
+
+        <!-- Pasangan wajib dari penyegaran senyap; lihat useRefreshStamp. -->
+        <ListRefreshStamp
+          :at="disegarkanPada"
+          :time="jamSegar"
+          :failures="gagalBeruntun"
+        />
 
         <div class="d-flex align-center gap-2">
           <VChip

@@ -482,7 +482,8 @@ return [
 
         'approved' => [
             'title' => 'Petty Cash Fully Approved',
-            'message' => ':number for Rp :amount was fully approved by :approver and is ready to disburse.',
+            'message' => ':number for Rp :amount was fully approved by :approver. '
+                . 'You can collect the cash from your branch petty cash holder.',
         ],
 
         'topup_approved' => [
@@ -495,14 +496,21 @@ return [
             'message' => ':number was rejected by :approver. Reason: :reason',
         ],
 
-        'disbursed' => [
-            'title' => 'Petty Cash Disbursed',
-            'message' => ':number for Rp :amount has been disbursed. The claims inside it are marked as paid.',
+        /*
+        | Goes to the PETTY CASH HOLDER, not the requester: the requester just
+        | pressed the button themselves. The person who needs to know is the
+        | one whose cash went down.
+        */
+        'received' => [
+            'title' => 'Petty Cash Collected',
+            'message' => ':receiver confirmed receiving Rp :amount for :number. '
+                . 'Your branch petty cash balance has been reduced by that much.',
         ],
 
-        'claim_paid' => [
-            'title' => 'Your Claim Has Been Paid',
-            'message' => ':number for Rp :amount has been paid in cash from the branch petty cash.',
+        'ready_for_pickup' => [
+            'title' => 'Your Claim Cash Is Ready',
+            'message' => ':pic has collected Rp :amount for :number from the branch petty cash. '
+                . 'You can pick it up from them.',
         ],
 
         'low_balance' => [
@@ -511,26 +519,26 @@ return [
         ],
     ],
 
-    'bdv' => [
+    'other_payment' => [
         'approval_request' => [
-            'title' => 'BDV Approval',
-            'message_with_label' => ':bdv_number is waiting for your approval at step :step_order (:step_label).',
-            'message_without_label' => ':bdv_number is waiting for your approval at step :step_order.',
+            'title' => 'Other Payment Approval',
+            'message_with_label' => ':other_payment_number is waiting for your approval at step :step_order (:step_label).',
+            'message_without_label' => ':other_payment_number is waiting for your approval at step :step_order.',
         ],
 
         'approval_step_pending' => [
-            'title' => 'BDV Approval Step Approved',
-            'message' => ':bdv_number was approved by :approver_name at step :step_order and is still waiting for the next approval.',
+            'title' => 'Other Payment Approval Step Approved',
+            'message' => ':other_payment_number was approved by :approver_name at step :step_order and is still waiting for the next approval.',
         ],
 
         'approval_step_final' => [
-            'title' => 'BDV Approved',
-            'message' => ':bdv_number has been fully approved by :approver_name.',
+            'title' => 'Other Payment Approved',
+            'message' => ':other_payment_number has been fully approved by :approver_name.',
         ],
 
         'rejected' => [
-            'title' => 'BDV Rejected',
-            'message' => ':bdv_number was rejected by :rejecter_name.',
+            'title' => 'Other Payment Rejected',
+            'message' => ':other_payment_number was rejected by :rejecter_name.',
         ],
     ],
 

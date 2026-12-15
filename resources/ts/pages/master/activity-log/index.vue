@@ -164,6 +164,7 @@ const eventLabel = (event: string | null): string => {
 
   const base = value.endsWith('_failed') ? value.slice(0, -'_failed'.length) : value
   const suffix = value.endsWith('_failed') ? ' Gagal' : ''
+
   const baseLabel = EVENT_LABELS[base] ?? base
     .split('_')
     .map(word => word.charAt(0).toUpperCase() + word.slice(1))
@@ -509,11 +510,11 @@ usePolling(fetchActivities, {
               sm="3"
               md="3"
             >
-              <VTextField
+              <AppDateTimePicker
                 v-model="dateFrom"
-                type="date"
                 label="Dari"
                 density="comfortable"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 
@@ -522,11 +523,11 @@ usePolling(fetchActivities, {
               sm="3"
               md="3"
             >
-              <VTextField
+              <AppDateTimePicker
                 v-model="dateTo"
-                type="date"
                 label="Sampai"
                 density="comfortable"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 

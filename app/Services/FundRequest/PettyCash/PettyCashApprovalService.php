@@ -339,8 +339,9 @@ class PettyCashApprovalService
     |--------------------------------------------------------------------------
     | Akhir rantai
     |--------------------------------------------------------------------------
-    | Petty cash berhenti di APPROVED -- pencairan adalah aksi terpisah yang
-    | memindahkannya ke DISBURSED dan baru di sana plafon terpotong.
+    | Petty cash berhenti di APPROVED -- penerimaan uang oleh pemohonnya
+    | adalah aksi terpisah yang memindahkannya ke RECEIVED, dan baru di sana
+    | saldo kas kecil terpotong.
     |
     | Top up juga berhenti di APPROVED, tetapi di situlah akhirnya: tidak ada
     | tahap pencairan tersendiri, karena yang menyetujui terakhir adalah

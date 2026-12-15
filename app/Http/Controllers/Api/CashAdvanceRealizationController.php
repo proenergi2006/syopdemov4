@@ -5069,6 +5069,26 @@ class CashAdvanceRealizationController extends Controller
                 $scopeQuery->whereRaw('1 = 0');
             });
 
+            /*
+            | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+            |
+            | Cakupan membatasi data ORANG LAIN yang boleh dilihat. Ia tidak
+            | pernah dimaksudkan menyembunyikan dokumen yang dibuat akunnya
+            | sendiri -- dan dulu ia melakukannya: pemohon bercakupan
+            | OWN_CABANG yang membuat dokumen untuk cabang lain kehilangan
+            | dokumennya sendiri dari daftar begitu disimpan, tanpa cara
+            | menemukannya kembali.
+            |
+            | NONE sengaja tidak ikut: cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission.
+            |
+            | Lihat AppSupportPettyCashVisibility::applyScopeOnly(), yang
+            | menjawab hal yang sama untuk Petty Cash dan Top Up.
+            */
+            if ($scope !== 'NONE' && $user->id) {
+                $visibilityQuery->orWhere('cash_advance_realizations.created_by', $user->id);
+            }
+
             $visibilityQuery->orWhereHas(
                 'approvals',
                 function ($approvalQuery) use ($user, $userRoleIds) {

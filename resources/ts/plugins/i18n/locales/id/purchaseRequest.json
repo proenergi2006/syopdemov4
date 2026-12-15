@@ -322,5 +322,13 @@
         },
         "materialGroup": "Material Group",
         "specialDocumentType": "Tipe Dokumen Khusus"
+    },
+    "status": {
+        "DRAFT": "Draft",
+        "IN PROGRESS": "Proses Approval",
+        "NEED REVISION": "Butuh Revisi",
+        "APPROVED": "Disetujui",
+        "REJECTED": "Ditolak",
+        "CANCELLED": "Dibatalkan"
     }
 }

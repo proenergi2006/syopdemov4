@@ -1,0 +1,82 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * Satu baris approval Journal Voucher.
+ *
+ * Bentuknya sama persis dengan other_payment_approvals: satu baris satu
+ * penyetuju, bukan satu baris satu tingkat. Tingkat dengan banyak penyetuju
+ * menjadi beberapa baris ber-step_order sama.
+ *
+ * Tabelnya sudah ada sejak modulnya lahir walau alur approval-nya belum
+ * dibangun. Itu disengaja -- menambahkannya kemudian berarti satu migrasi
+ * lagi di atas data yang sudah berjalan.
+ */
+class JournalVoucherApproval extends Model
+{
+    use HasFactory;
+
+    /*
+    | Nama konstantanya sengaja sama persis dengan OtherPaymentApproval dan
+    | approval modul lain. Kode yang membaca beberapa jenis approval
+    | sekaligus -- penghitung badge, misalnya -- tidak perlu mengingat
+    | perbedaan nama yang tidak ada gunanya.
+    */
+    public const APPROVER_TYPE_USER = 'USER';
+    public const APPROVER_TYPE_ROLE = 'ROLE';
+
+    public const APPROVAL_MODE_ANY = 'ANY';
+    public const APPROVAL_MODE_ALL = 'ALL';
+
+    public const STATUS_WAITING = 'WAITING';
+    public const STATUS_APPROVED = 'APPROVED';
+    public const STATUS_REJECTED = 'REJECTED';
+    public const STATUS_SKIPPED = 'SKIPPED';
+    public const STATUS_CANCELLED = 'CANCELLED';
+
+    protected $table = 'journal_voucher_approvals';
+
+    protected $fillable = [
+        'journal_voucher_id',
+        'approval_flow_id',
+        'approval_flow_step_id',
+        'step_order',
+        'label',
+        'approver_type',
+        'approver_id',
+        'approver_name_snapshot',
+        'approval_mode',
+        'status',
+        'signature_path',
+        'signed_at',
+        'approved_at',
+        'rejected_at',
+        'notes',
+    ];
+
+    protected $casts = [
+        'journal_voucher_id' => 'integer',
+        'approval_flow_id' => 'integer',
+        'approval_flow_step_id' => 'integer',
+        'step_order' => 'integer',
+        'approver_id' => 'integer',
+        'signed_at' => 'datetime',
+        'approved_at' => 'datetime',
+        'rejected_at' => 'datetime',
+    ];
+
+    public function journalVoucher(): BelongsTo
+    {
+        return $this->belongsTo(JournalVoucher::class, 'journal_voucher_id');
+    }
+
+    public function approverUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'approver_id');
+    }
+}
