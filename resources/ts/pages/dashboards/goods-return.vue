@@ -760,14 +760,14 @@ onMounted(async () => {
             cols="12"
             md="3"
           >
-            <VTextField
+            <AppDateTimePicker
               v-if="selectedPeriod === 'day'"
               v-model="selectedDate"
-              type="date"
               :label="t('dashboard.goodsReturn.filters.pickDate')"
               density="compact"
               hide-details
-              @change="fetchDashboard"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
+              @update:model-value="fetchDashboard"
             />
 
             <VTextField
@@ -800,14 +800,14 @@ onMounted(async () => {
               @update:model-value="fetchDashboard"
             />
 
-            <VTextField
+            <AppDateTimePicker
               v-else
               v-model="startDate"
-              type="date"
               :label="t('dashboard.goodsReturn.filters.startDate')"
               density="compact"
               hide-details
-              @change="fetchDashboard"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
+              @update:model-value="fetchDashboard"
             />
           </VCol>
 
@@ -816,13 +816,13 @@ onMounted(async () => {
             cols="12"
             md="3"
           >
-            <VTextField
+            <AppDateTimePicker
               v-model="endDate"
-              type="date"
               :label="t('dashboard.goodsReturn.filters.endDate')"
               density="compact"
               hide-details
-              @change="fetchDashboard"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
+              @update:model-value="fetchDashboard"
             />
           </VCol>
 

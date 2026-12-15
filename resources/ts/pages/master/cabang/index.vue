@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios'
 import { computed, ref, watch, watchEffect } from 'vue'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Cabang = {
   id: number
@@ -68,6 +69,8 @@ const confirmDelete = async () => {
   if (!deleteTarget.value) return
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/cabang/${deleteTarget.value.id}`)
     notify(`Cabang "${deleteTarget.value.nama}" berhasil dihapus`, 'success')
     closeDelete()
@@ -77,6 +80,8 @@ const confirmDelete = async () => {
     console.error('[Cabang] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }
@@ -198,6 +203,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && form.value.id) {
       await axios.put(`/master/cabang/${form.value.id}`, payload)
       notify('Cabang berhasil diupdate', 'success')
@@ -222,6 +229,8 @@ const save = async () => {
 
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   } finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }

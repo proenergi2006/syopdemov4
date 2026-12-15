@@ -657,12 +657,12 @@ const requiredNotZero = (label: string) => {
           cols="12"
           md="3"
         >
-          <VTextField
+          <AppDateTimePicker
             v-model="search.tanggal_awal"
             label="Tanggal Awal"
-            type="date"
             density="comfortable"
             clearable
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
 
@@ -670,12 +670,12 @@ const requiredNotZero = (label: string) => {
           cols="12"
           md="3"
         >
-          <VTextField
+          <AppDateTimePicker
             v-model="search.tanggal_akhir"
             label="Tanggal Akhir"
-            type="date"
             density="comfortable"
             clearable
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
       </VRow>
@@ -1284,12 +1284,12 @@ const requiredNotZero = (label: string) => {
               cols="12"
               md="6"
             >
-              <VTextField
+              <AppDateTimePicker
                 v-model="closeForm.tanggal_close"
                 label="Tanggal Close *"
-                type="date"
                 variant="outlined"
                 density="comfortable"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 

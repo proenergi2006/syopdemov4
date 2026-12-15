@@ -8,7 +8,7 @@ use App\Exceptions\BulkDocumentActionException;
 use App\Http\Controllers\Concerns\ProcessesBulkDocumentAction;
 use App\Http\Controllers\Concerns\SchedulesPayment;
 use App\Http\Controllers\Controller;
-use App\Support\BdvDisbursementGuard;
+use App\Support\OtherPaymentDisbursementGuard;
 use App\Support\DocumentActionScope;
 use App\Support\LineAttachment;
 use App\Support\UserHomeAccess;
@@ -2781,10 +2781,10 @@ class CashAdvanceController extends Controller
                         | penjaga yang bisa dilewati hanya dengan mencentang
                         | beberapa baris sekaligus.
                         */
-                        $penahanVoucher = BdvDisbursementGuard::blocking(
+                        $penahanVoucher = OtherPaymentDisbursementGuard::blocking(
                             'FPU',
                             (int) $terkunci->id,
-                            'cash_advance_messages.disburse.needs_bdv',
+                            'cash_advance_messages.disburse.needs_other_payment',
                         );
 
                         if ($penahanVoucher) {
@@ -3211,18 +3211,18 @@ class CashAdvanceController extends Controller
             /*
             | VOUCHERNYA HARUS SUDAH TERBIT LEBIH DULU.
             |
-            | BDV-lah dokumen pencairannya -- yang ditandatangani dan yang
+            | Other Payment-lah dokumen pencairannya -- yang ditandatangani dan yang
             | dicatat ke Accurate. Menandai FPU cair lebih dulu bukan sekadar
             | membalik urutan: dokumen yang sudah DISBURSED keluar dari daftar
             | yang layak diangkat, jadi vouchernya tidak akan pernah bisa
             | dibuat sementara pembukuan sudah menyatakan uangnya keluar.
             |
-            | Keterangan lengkapnya di BdvDisbursementGuard.
+            | Keterangan lengkapnya di OtherPaymentDisbursementGuard.
             */
-            $penahanVoucher = BdvDisbursementGuard::blocking(
+            $penahanVoucher = OtherPaymentDisbursementGuard::blocking(
                 'FPU',
                 (int) $cashAdvance->id,
-                'cash_advance_messages.disburse.needs_bdv',
+                'cash_advance_messages.disburse.needs_other_payment',
             );
 
             if ($penahanVoucher) {
@@ -3789,6 +3789,26 @@ class CashAdvanceController extends Controller
                 // NONE atau scope tidak dikenal.
                 $scopeQuery->whereRaw('1 = 0');
             });
+
+            /*
+            | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+            |
+            | Cakupan membatasi data ORANG LAIN yang boleh dilihat. Ia tidak
+            | pernah dimaksudkan menyembunyikan dokumen yang dibuat akunnya
+            | sendiri -- dan dulu ia melakukannya: pemohon bercakupan
+            | OWN_CABANG yang membuat dokumen untuk cabang lain kehilangan
+            | dokumennya sendiri dari daftar begitu disimpan, tanpa cara
+            | menemukannya kembali.
+            |
+            | NONE sengaja tidak ikut: cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission.
+            |
+            | Lihat AppSupportPettyCashVisibility::applyScopeOnly(), yang
+            | menjawab hal yang sama untuk Petty Cash dan Top Up.
+            */
+            if ($scope !== 'NONE' && $user->id) {
+                $visibilityQuery->orWhere('cash_advances.created_by', $user->id);
+            }
 
             $visibilityQuery->orWhereHas(
                 'approvals',

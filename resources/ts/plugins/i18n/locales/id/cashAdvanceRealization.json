@@ -2,10 +2,10 @@
     "status": {
         "all": "Semua",
         "draft": "Draft",
-        "inProgress": "In Progress",
-        "approved": "Approved",
-        "rejected": "Rejected",
-        "cancelled": "Cancelled",
+        "inProgress": "Proses Approval",
+        "approved": "Disetujui",
+        "rejected": "Ditolak",
+        "cancelled": "Dibatalkan",
         "needRevision": "Butuh Revisi"
     },
     "difference": {

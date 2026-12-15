@@ -589,7 +589,7 @@ onMounted(async () => {
                     v-model="form.receive_date"
                     :label="t('goodsReceive.create.fields.receiveDate')"
                     :placeholder="t('goodsReceive.create.fields.receiveDatePlaceholder')"
-                    :config="{ dateFormat: 'Y-m-d' }"
+                    :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                   />
                 </VCol>
 

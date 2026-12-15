@@ -8,7 +8,7 @@ use App\Services\FundRequest\RupiahWords;
 |--------------------------------------------------------------------------
 | Terbilang dua bahasa
 |--------------------------------------------------------------------------
-| Lahir bersama cetakan BDV, yang berbahasa Indonesia atau Inggris menurut
+| Lahir bersama cetakan Other Payment, yang berbahasa Indonesia atau Inggris menurut
 | pilihan pencetaknya. Cetakan lain hanya berbahasa Indonesia dan tetap
 | memanggil RupiahWords langsung -- tidak ada yang perlu diubah di sana.
 |

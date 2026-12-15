@@ -2,6 +2,7 @@
 import { useRouter } from 'vue-router'
 import axios from '@axios'
 import { ref } from 'vue'
+import { closeAlert, showErrorToast, showLoadingAlert } from '@/utils/alert'
 
 const router = useRouter()
 
@@ -89,9 +90,31 @@ const save = async () => {
     }))
   }
 
-  await axios.post("/master/harga-jual", payload)
-  alert("Berhasil disimpan")
-  router.back()
+  /*
+  | Dibungkus try/catch bukan sekadar demi rapi: penahan satu layar yang
+  | dibuka tanpa penanganan galat tidak akan pernah tertutup bila
+  | penyimpanannya gagal, dan layarnya terkunci sampai halaman dimuat ulang.
+  | Galatnya pun dulu hilang tanpa jejak -- pemakainya hanya melihat tombol
+  | yang tidak melakukan apa-apa.
+  */
+  try {
+    showLoadingAlert()
+
+    await axios.post("/master/harga-jual", payload)
+    alert("Berhasil disimpan")
+    router.back()
+  }
+  catch (e: any) {
+    console.error('[Harga Jual] SAVE ERROR:', e?.response?.status, e?.response?.data || e)
+
+    showErrorToast({
+      title: 'Gagal',
+      text: e?.response?.data?.message || 'Gagal menyimpan harga jual.',
+    })
+  }
+  finally {
+    closeAlert()
+  }
 }
 </script>
 
@@ -107,10 +130,10 @@ const save = async () => {
       <!-- PERIODE -->
       <VRow>
         <VCol cols="12" md="6">
-          <VTextField label="Periode Awal *" type="date" v-model="formMain.periode_awal" />
+          <AppDateTimePicker label="Periode Awal *" v-model="formMain.periode_awal" :config="{ dateFormat: 'Y-m-d', position: 'below' }" />
         </VCol>
         <VCol cols="12" md="6">
-          <VTextField label="Periode Akhir *" type="date" v-model="formMain.periode_akhir" />
+          <AppDateTimePicker label="Periode Akhir *" v-model="formMain.periode_akhir" :config="{ dateFormat: 'Y-m-d', position: 'below' }" />
         </VCol>
       </VRow>
 

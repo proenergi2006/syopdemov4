@@ -20,6 +20,12 @@ import {
   toTitleCase,
 } from '@/utils/textFormatter'
 
+import { usePolling } from '@core/composable/usePolling'
+
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
+
 import { usePermissionStore } from '@/stores/permission'
 
 interface AxiosErrorShape {
@@ -215,6 +221,18 @@ const router = useRouter()
 */
 const loading = ref(false)
 const loadError = ref(false)
+
+/*
+|--------------------------------------------------------------------------
+| Jam penyegaran daftar
+|--------------------------------------------------------------------------
+| Penyegaran senyap tidak memasang bilah pemuatan, jadi tanpa penanda apa pun
+| pembacanya tidak punya cara tahu angka di layar itu per kapan. Jamnya hanya
+| maju bila jawaban server benar-benar masuk; gagal menyegarkan membekukannya
+| dan kepala tabel langsung mengatakan datanya sudah basi.
+|--------------------------------------------------------------------------
+*/
+const { disegarkanPada, gagalBeruntun, jamSegar, tandaiBerhasil, tandaiGagal } = useRefreshStamp()
 
 const rows = ref<GoodsReturnRow[]>([])
 
@@ -514,8 +532,47 @@ const validateTanggalFilter = async (
 | Fetch Goods Return
 |--------------------------------------------------------------------------
 */
-const fetchGoodsReturns = async (): Promise<void> => {
-  loading.value = true
+/*
+| Penanganan kegagalan muat daftar, dipisah dari fetch-nya supaya alur
+| jawaban yang berhasil tetap bisa dibaca sekali lihat.
+*/
+const tanganiGagalMuat = (error: unknown, diam: boolean): void => {
+  loadError.value = true
+
+  const err = error as AxiosErrorShape
+
+  /*
+  | Senyap hanya berlaku untuk pengumumannya, bukan untuk kegagalannya:
+  | kegagalan pertama dalam satu rentetan tetap diberitahukan, sisanya
+  | ditahan supaya tab yang ditinggal berjam-jam tidak menumpuk toast.
+  */
+  if (tandaiGagal(diam)) {
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: getApiErrorMessage(
+        err,
+        t('goodsReturn.list.toast.loadFailed'),
+      ),
+    })
+  }
+
+  /*
+  | Penyegaran senyap TIDAK mengosongkan tabel: data yang masih terbaca
+  | lebih berguna daripada tabel yang mendadak kosong, dan basinya sudah
+  | ditandai jam penyegaran di kepala tabel.
+  */
+  if (!diam) {
+    rows.value = []
+    totalData.value = 0
+  }
+}
+
+const fetchGoodsReturns = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
+
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -579,25 +636,16 @@ const fetchGoodsReturns = async (): Promise<void> => {
       pagination.per_page
       ?? rowPerPage.value,
     )
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   }
   catch (error: unknown) {
-    loadError.value = true
-
-    const err = error as AxiosErrorShape
-
-    showErrorToast({
-      title: t('common.alert.error'),
-      text: getApiErrorMessage(
-        err,
-        t('goodsReturn.list.toast.loadFailed'),
-      ),
-    })
-
-    rows.value = []
-    totalData.value = 0
+    tanganiGagalMuat(error, diam)
   }
   finally {
-    loading.value = false
+    if (!diam)
+      loading.value = false
   }
 }
 
@@ -768,7 +816,7 @@ const openDelete = async (
         currentPage.value -= 1
       }
 
-      await fetchGoodsReturns()
+      await fetchGoodsReturns({ diam: true })
 
       return
     }
@@ -861,7 +909,7 @@ const postGoodsReturn = async (
       text: t('goodsReturn.list.toast.postSuccessFallback', { nomor: row.nomor_return }),
     })
 
-    await fetchGoodsReturns()
+    await fetchGoodsReturns({ diam: true })
   }
   catch (error: unknown) {
     closeAlert()
@@ -1021,7 +1069,7 @@ const submitCancel = async (): Promise<void> => {
         || t('goodsReturn.list.toast.cancelSuccessFallback'),
     })
 
-    await fetchGoodsReturns()
+    await fetchGoodsReturns({ diam: true })
   }
   catch (error: unknown) {
     closeAlert()
@@ -1057,6 +1105,18 @@ const submitCancel = async (): Promise<void> => {
 | Watch filters and pagination
 |--------------------------------------------------------------------------
 */
+/*
+| Penyegaran berkala, senyap.
+|
+| Pemuatan pertama sudah dikerjakan onMounted, dan di sana ia bersyarat --
+| pembaca tanpa izin lihat tidak meminta apa-apa. Dibiarkan segera di sini,
+| permintaannya berangkat dua kali setiap halaman dibuka.
+*/
+usePolling(() => fetchGoodsReturns({ diam: true }), {
+  interval: 30000,
+  immediate: false,
+})
+
 watch(
   [
     searchQuery,
@@ -1201,6 +1261,7 @@ onMounted(async () => {
               hide-details="auto"
               :config="{
                 dateFormat: 'Y-m-d',
+                position: 'below',
               }"
               @update:model-value="
                 validateTanggalFilter('mulai')
@@ -1222,6 +1283,7 @@ onMounted(async () => {
               hide-details="auto"
               :config="{
                 dateFormat: 'Y-m-d',
+                position: 'below',
               }"
               @update:model-value="
                 validateTanggalFilter('selesai')
@@ -1266,6 +1328,12 @@ onMounted(async () => {
         </VBtn>
 
         <VSpacer />
+
+        <ListRefreshStamp
+          :at="disegarkanPada"
+          :time="jamSegar"
+          :failures="gagalBeruntun"
+        />
 
         <div class="d-flex align-center gap-2">
           <VChip

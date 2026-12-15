@@ -6888,6 +6888,22 @@ class PurchaseOrderController extends Controller
             });
 
             /*
+            | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+            |
+            | Jalur yang setara dengan jalur approver di bawahnya: "boleh
+            | karena ini pekerjaan saya", dan "boleh karena ini dokumen saya".
+            | Cakupan membatasi dokumen ORANG LAIN; ia tidak pernah
+            | dimaksudkan menyembunyikan dokumen dari pembuatnya sendiri.
+            |
+            | NONE sengaja tidak ikut -- cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission. Lihat
+            | keterangan lengkapnya di PettyCashVisibility::applyScopeOnly().
+            */
+            if ($viewScope !== 'NONE' && $user->id) {
+                $visibilityQuery->orWhere('purchase_orders.created_by', $user->id);
+            }
+
+            /*
         |--------------------------------------------------------------------------
         | Approver langsung USER
         |--------------------------------------------------------------------------

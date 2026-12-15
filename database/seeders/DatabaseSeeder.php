@@ -152,7 +152,7 @@ class DatabaseSeeder extends Seeder
             | Satu berkas untuk banyak modul. Modul baru cukup menambah satu entri
             | di dalamnya -- tidak ada berkas seeder baru lagi.
             |
-            | Penghuninya sekarang: BDV (Cash & Bank).
+            | Penghuninya sekarang: Other Payment (Cash & Bank).
             |--------------------------------------------------------------------------
             */
             ModuleRegistrySeeder::class,

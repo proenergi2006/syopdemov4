@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, ref, watch, watchEffect } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type TransportirOption = { title: string; value: number }
 
@@ -259,6 +260,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     const fd = buildFormData(form.value)
 
     if (isEdit.value && form.value.id_master) {
@@ -289,6 +292,8 @@ const save = async () => {
 
     notify(res?.data?.message || 'Gagal simpan data', 'error')
   } finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }
@@ -307,6 +312,8 @@ const confirmDelete = async () => {
   if (!deleteTarget.value) return
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/sopir/${deleteTarget.value.id_master}`)
     notify(`Sopir "${deleteTarget.value.nama_sopir}" berhasil dihapus`, 'success')
     closeDelete()
@@ -316,6 +323,8 @@ const confirmDelete = async () => {
     console.error('[Sopir] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

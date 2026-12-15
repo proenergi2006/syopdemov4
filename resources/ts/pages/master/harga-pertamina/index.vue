@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import axios from '@axios'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 const route = useRoute()
 
@@ -193,6 +194,8 @@ const save = async () => {
   formErrors.value = {}
 
   try {
+    showLoadingAlert()
+
     // PUT update
     await axios.put(`/master/harga-pertamina/${form.value.id}`, form.value)
 
@@ -205,6 +208,8 @@ const save = async () => {
     notify('Gagal mengupdate data', 'error')
   }
   finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }
@@ -215,6 +220,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/harga-pertamina/${deleteTarget.value.id}`)
     notify(`Harga Pertamina - "${deleteTarget.value.harga_minyak}" berhasil dihapus`, 'success')
     closeDelete()
@@ -227,6 +234,8 @@ const confirmDelete = async () => {
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   }
   finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }
@@ -498,11 +507,11 @@ const formatDate = (dateStr: string) => {
                 cols="12"
                 md="6"
               >
-                <VTextField
+                <AppDateTimePicker
                   v-model="form.periode_awal"
-                  type="date"
                   label="Periode Awal"
                   :error-messages="formErrors.periode_awal"
+                  :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                 />
               </VCol>
 
@@ -510,11 +519,11 @@ const formatDate = (dateStr: string) => {
                 cols="12"
                 md="6"
               >
-                <VTextField
+                <AppDateTimePicker
                   v-model="form.periode_akhir"
-                  type="date"
                   label="Periode Akhir"
                   :error-messages="formErrors.periode_akhir"
+                  :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                 />
               </VCol>
             </VRow>

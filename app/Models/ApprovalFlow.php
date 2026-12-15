@@ -72,7 +72,7 @@ class ApprovalFlow extends Model
     public const DOCUMENT_TYPE_PETTY_CASH_TOPUP = 'PETTY_CASH_TOPUP';
 
     /*
-    | BDV = Bank Disbursement Voucher, voucher pencairan lewat bank atas FPU
+    | Other Payment = Other Payment, voucher pencairan lewat bank atas FPU
     | atau Claim yang sudah disetujui penuh dan berkasnya sudah diterima.
     |
     | Alurnya terpisah dari dokumen yang diangkatnya, dan itu memang perlu:
@@ -81,7 +81,7 @@ class ApprovalFlow extends Model
     | keluar dari kas/bank ini sekarang". Dua pertanyaan berbeda, dua meja
     | berbeda.
     */
-    public const DOCUMENT_TYPE_BDV = 'BDV';
+    public const DOCUMENT_TYPE_OTHER_PAYMENT = 'OTHER_PAYMENT';
 
     public const AREA_HO = 'HO';
     public const AREA_CABANG = 'CABANG';

@@ -17,6 +17,9 @@ import {
 import { getApiErrorMessage } from '@/utils/apiHelper'
 import { formatStatusPKP, formatKategoriVendor, toTitleCase, formatAuditDateTime } from '@/utils/textFormatter'
 import { usePolling } from '@core/composable/usePolling'
+import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { useNavigationStore } from '@/stores/navigation'
 import { usePermissionStore } from '@/stores/permission'
 import ApprovalHistoryDialog from '@core/components/ApprovalHistoryVendorDialog.vue'
@@ -114,6 +117,18 @@ interface VendorAbilities {
 
 const navigationStore = useNavigationStore()
 const { t } = useI18n()
+
+/*
+|--------------------------------------------------------------------------
+| Jam penyegaran daftar
+|--------------------------------------------------------------------------
+| Penyegaran senyap tidak memasang bilah pemuatan, jadi tanpa penanda apa pun
+| pembacanya tidak punya cara tahu angka di layar itu per kapan. Jamnya hanya
+| maju bila jawaban server benar-benar masuk; gagal menyegarkan membekukannya
+| dan kepala tabel langsung mengatakan datanya sudah basi.
+|--------------------------------------------------------------------------
+*/
+const { disegarkanPada, gagalBeruntun, jamSegar, tandaiBerhasil, tandaiGagal } = useRefreshStamp()
 
 const defaultVendorAbilities = (): VendorAbilities => ({
   can_view: false,
@@ -268,7 +283,7 @@ const confirmUpdateStatus = async (): Promise<void> => {
       text: `Status vendor "${vendorName}" berhasil diubah menjadi ${nextStatus ? 'AKTIF' : 'NON AKTIF'}`,
     })
 
-    await fetchRows()
+    await fetchRows({ diam: true })
   } catch (error: unknown) {
     closeAlert()
 
@@ -467,7 +482,7 @@ const approveVendor = async (vendor: any): Promise<void> => {
         || `Vendor "${vendor.nama_vendor}" berhasil diapprove.`,
     })
 
-    await fetchRows()
+    await fetchRows({ diam: true })
     await navigationStore.refreshBadges()
   } catch (error: unknown) {
     closeAlert()
@@ -669,7 +684,8 @@ const rejectVendor = async (): Promise<void> => {
     rejectVendorSubmitted.value = false
     rejectVendorDialog.value = false
 
-    await fetchRows()
+    await fetchRows({ diam: true })
+    await navigationStore.refreshBadges()
   } catch (error: unknown) {
     closeAlert()
 
@@ -738,7 +754,7 @@ const submitRejectVendor = async (
     rejectVendorNotes.value = ''
     rejectVendorSubmitted.value = false
 
-    await fetchRows()
+    await fetchRows({ diam: true })
     await navigationStore.refreshBadges()
   } catch (error: unknown) {
     closeAlert()
@@ -1013,7 +1029,7 @@ const submitVendor = async (vendor: any): Promise<void> => {
         || `Vendor "${vendor.nama_vendor}" berhasil disubmit.`,
     })
 
-    await fetchRows()
+    await fetchRows({ diam: true })
     await navigationStore.refreshBadges()
   } catch (error: unknown) {
     closeAlert()
@@ -1110,7 +1126,7 @@ const openDelete = async (row: Vendor): Promise<void> => {
         text: `Vendor "${vendorName}" berhasil dihapus`,
       })
 
-      await fetchRows()
+      await fetchRows({ diam: true })
 
       return
     }
@@ -1170,10 +1186,81 @@ const resetFilters = async (): Promise<void> => {
 // =========================
 // Fetch data
 // =========================
-const fetchRows = async (): Promise<void> => {
-  if (loading.value) return
+/*
+|--------------------------------------------------------------------------
+| Nomor urut permintaan daftar
+|--------------------------------------------------------------------------
+| Penahan "sedang memuat" di bawah hanya berlaku bagi pemuatan yang terdengar.
+| Penyegaran senyap TIDAK boleh ikut ditahan: kalau giliran polling kebetulan
+| sedang berjalan, penyegaran sesudah tindakan akan terbuang -- dan layar
+| tetap memperlihatkan status lama walaupun servernya sudah benar. Itu persis
+| kegagalan yang paling sulit dipercaya: senyap, dan tidak terbarui.
+|
+| Konsekuensinya dua permintaan bisa berangkat bersamaan, jadi nomor urut ini
+| yang menentukan siapa yang berhak menulis ke layar: hanya yang terakhir.
+|--------------------------------------------------------------------------
+*/
+let nomorPermintaanDaftar = 0
 
-  loading.value = true
+/*
+| Penanganan kegagalan muat daftar, dipisah dari fetch-nya supaya alur
+| jawaban yang berhasil tetap bisa dibaca sekali lihat.
+*/
+const tanganiGagalMuat = (error: unknown, diam: boolean): void => {
+  const err = error as AxiosErrorShape
+
+  /*
+  | Penyegaran senyap TIDAK mengosongkan tabel: data yang masih terbaca lebih
+  | berguna daripada tabel yang mendadak kosong, dan basinya sudah ditandai
+  | jam penyegaran di kepala tabel.
+  */
+  if (!diam) {
+    rows.value = []
+    totalRows.value = 0
+    totalPage.value = 1
+  }
+
+  /*
+  * Token tidak ada atau sudah kedaluwarsa.
+  * Jangan tampilkan toast "Unauthenticated"
+  * ketika user diarahkan ke halaman login.
+  */
+  if (err.response?.status === 401)
+    return
+
+  loadError.value = true
+
+  console.error(
+    '[Vendor] FETCH ERROR:',
+    err,
+  )
+
+  /*
+  | Senyap hanya berlaku untuk pengumumannya, bukan untuk kegagalannya:
+  | kegagalan pertama dalam satu rentetan tetap diberitahukan, sisanya
+  | ditahan supaya tab yang ditinggal berjam-jam tidak menumpuk toast.
+  */
+  if (tandaiGagal(diam)) {
+    showErrorToast({
+      title: 'Error',
+      text: getApiErrorMessage(
+        err,
+        'Gagal memuat data vendor',
+      ),
+    })
+  }
+}
+
+const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
+
+  if (!diam && loading.value) return
+
+  const nomorPermintaan = ++nomorPermintaanDaftar
+
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -1184,6 +1271,13 @@ const fetchRows = async (): Promise<void> => {
     })
 
     const data = response.data
+
+    /*
+    | Jawaban basi: sudah ada permintaan yang lebih baru sesudah yang ini
+    | berangkat, jadi hasilnya dibuang tanpa menyentuh apa pun di layar.
+    */
+    if (nomorPermintaan !== nomorPermintaanDaftar)
+      return
 
     rows.value = Array.isArray(data?.data) ? data.data : []
     totalRows.value = Number(data?.total ?? 0)
@@ -1212,50 +1306,54 @@ const fetchRows = async (): Promise<void> => {
       can_submit: responseAbilities.can_submit === true,
       can_delete: responseAbilities.can_delete === true,
     }
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   } catch (error: unknown) {
-    const err = error as AxiosErrorShape
-    const status = err.response?.status
-
-    rows.value = []
-    totalRows.value = 0
-    totalPage.value = 1
-
-    /*
-    * Token tidak ada atau sudah kedaluwarsa.
-    * Jangan tampilkan toast "Unauthenticated"
-    * ketika user diarahkan ke halaman login.
-    */
-    if (status === 401) {
-      return
-    }
-
-    loadError.value = true
-
-    console.error(
-      '[Vendor] FETCH ERROR:',
-      err,
-    )
-
-    showErrorToast({
-      title: 'Error',
-      text: getApiErrorMessage(
-        err,
-        'Gagal memuat data vendor',
-      ),
-    })
+    /* Kegagalan dari permintaan basi juga tidak boleh mengubah layar. */
+    if (nomorPermintaan === nomorPermintaanDaftar)
+      tanganiGagalMuat(error, diam)
   } finally {
-    loading.value = false
+    /*
+    | Hanya pemuatan yang terdengar yang menyalakan penandanya, jadi hanya ia
+    | yang boleh memadamkannya. Dan karena penahan di atas memastikan tidak
+    | pernah ada dua pemuatan terdengar sekaligus, tidak ada yang bisa
+    | memadamkan penanda milik permintaan lain.
+    */
+    if (!diam)
+      loading.value = false
   }
 }
 
-// UsePolling
-// usePolling(fetchRows, {
-//   interval: 30000,
-// })
+/*
+| Penyegaran berkala, senyap.
+|
+| Pemuatan pertama sudah dikerjakan onMounted, dan di sana ia berbarengan
+| dengan pemuatan lainnya. Dibiarkan segera di sini, permintaannya berangkat
+| dua kali setiap halaman dibuka.
+*/
+/*
+| Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
+|
+| Begitu ada kabar baru untuk modul ini, daftarnya ikut disegarkan -- senyap,
+| dalam hitungan detik, tanpa halaman ini ikut bertanya ke server sesering
+| loncengnya. Kode modulnya yang diminta, bukan nama event-nya; lihat
+| useNotificationRefresh untuk alasannya.
+*/
+useNotificationRefresh('master_vendor', () => fetchRows({ diam: true }))
 
-const handleMasterVendorRefresh = async (): Promise<void> => {
-  await fetchRows()
-}
+/*
+| Jaring pengaman: 2 menit, bukan 30 detik.
+|
+| Tidak setiap perubahan mengirimi orang ini notifikasi, dan lonceng hanya
+| menembak saat jumlah yang BELUM DIBACA naik -- kabar yang sudah terbaca
+| duluan tidak menembakkan apa pun. Polling menutup celah itu; ia tidak perlu
+| cepat karena bukan dia lagi jalur utamanya.
+*/
+usePolling(() => fetchRows({ diam: true }), {
+  interval: 120000,
+  immediate: false,
+})
 
 // =========================
 // Watchers
@@ -1294,7 +1392,6 @@ watch(currentPage, async (newPage, oldPage) => {
 })
 
 onBeforeUnmount(() => {
-  window.removeEventListener('master-vendor:refresh', handleMasterVendorRefresh)
   if (searchDebounceTimer) {
     clearTimeout(searchDebounceTimer)
   }
@@ -1319,8 +1416,6 @@ onMounted(async () => {
     loadMasterDokumen(),
     loadTransaksi(),
   ])
-
-  window.addEventListener('master-vendor:refresh', handleMasterVendorRefresh)
 
   const success = route.query.success
 
@@ -1399,6 +1494,12 @@ onMounted(async () => {
         </VBtn>
 
         <VSpacer />
+
+        <ListRefreshStamp
+          :at="disegarkanPada"
+          :time="jamSegar"
+          :failures="gagalBeruntun"
+        />
 
         <div class="d-flex align-center gap-2">
           <!-- LOADING -->

@@ -322,5 +322,13 @@
         },
         "materialGroup": "Material Group",
         "specialDocumentType": "Special Document Type"
+    },
+    "status": {
+        "DRAFT": "Draft",
+        "IN PROGRESS": "In Progress",
+        "NEED REVISION": "Needs Revision",
+        "APPROVED": "Approved",
+        "REJECTED": "Rejected",
+        "CANCELLED": "Cancelled"
     }
 }

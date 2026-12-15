@@ -85,7 +85,7 @@ return [
         'only_received' => 'Only received cash advances can be disbursed.',
 
 
-        'needs_bdv' => 'This cash advance has no Bank Disbursement Voucher yet, so it cannot be disbursed. Raise a BDV for it first -- the BDV is the disbursement document. Marking it disbursed now would close that door: a disbursed cash advance can no longer be raised into a BDV.',
+        'needs_other_payment' => 'This cash advance has no Other Payment yet, so it cannot be disbursed. Raise a Other Payment for it first -- the Other Payment is the disbursement document. Marking it disbursed now would close that door: a disbursed cash advance can no longer be raised into a Other Payment.',
         'forbidden' => 'You do not have permission to disburse a cash advance.',
         'only_approved' => 'Only approved cash advances can be disbursed.',
         'success' => 'Cash advance marked as paid.',

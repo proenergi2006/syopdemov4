@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, ref, watch, watchEffect } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type CabangLite = { id: number; kode?: string; nama: string }
 type AreaLite = { id: number; nama_area: string }
@@ -181,6 +182,8 @@ const confirmDelete = async () => {
   if (!deleteTarget.value) return
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/terminal/${deleteTarget.value.id}`)
     notify(`Terminal "${deleteTarget.value.nama_terminal}" berhasil dihapus`, 'success')
     closeDelete()
@@ -188,6 +191,8 @@ const confirmDelete = async () => {
   } catch (e: any) {
     notify(e?.response?.data?.message || 'Gagal menghapus terminal', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }
@@ -350,6 +355,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && form.value.id) {
       await axios.put(`/master/terminal/${form.value.id}`, payload)
       notify('Terminal berhasil diupdate', 'success')
@@ -371,6 +378,8 @@ const save = async () => {
       notify(res?.data?.message || 'Gagal menyimpan data', 'error')
     }
   } finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }

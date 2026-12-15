@@ -2092,7 +2092,7 @@ onMounted(async () => {
               v-model="form.tanggal_po"
               :label="t('purchaseOrder.create.fields.tanggalPo')"
               :placeholder="t('purchaseOrder.placeholders.tanggalPo')"
-              :config="{ dateFormat: 'Y-m-d' }"
+              :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               :error="isSubmitted && !form.tanggal_po"
               :error-messages="isSubmitted && !form.tanggal_po ? ['Tanggal PO wajib diisi'] : []"
             />

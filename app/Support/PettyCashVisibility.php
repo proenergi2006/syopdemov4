@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\PettyCashApproval;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -19,6 +20,10 @@ use Illuminate\Support\Facades\DB;
 |   OWN_CABANG     cabang sendiri DAN department sendiri
 |   OWN_DATA       dokumen buatan sendiri
 |   NONE / asing   tidak ada
+|
+| Dan di atas semuanya kecuali NONE: DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+| Cakupan membatasi data ORANG LAIN yang boleh dilihat, bukan data sendiri.
+| Lihat keterangan di applyScopeOnly().
 |
 | Dan seperti di sana, PENYETUJU SELALU BISA MELIHAT dokumen yang masuk ke
 | alur approval-nya walau di luar cakupannya -- ia memang harus bisa melihat
@@ -133,6 +138,52 @@ class PettyCashVisibility
             return;
         }
 
+        /*
+        |----------------------------------------------------------------------
+        | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT
+        |----------------------------------------------------------------------
+        | Cakupan menjawab "data siapa saja yang boleh saya lihat". Ia tidak
+        | pernah dimaksudkan menjawab "boleh saya lihat dokumen yang saya
+        | buat sendiri" -- jawabannya selalu ya.
+        |
+        | Tanpa ini, seorang pemegang kas kecil bercakupan OWN_CABANG yang
+        | membuat dokumen untuk cabang kedua yang juga ia pegang bisa
+        | KEHILANGAN dokumennya sendiri dari daftar begitu disimpan. Ia tidak
+        | punya cara menemukannya kembali, tidak bisa mengajukannya, dan
+        | tidak bisa membatalkannya -- sementara dokumennya tetap memegang
+        | satu-satunya jatah top up berjalan cabang itu.
+        |
+        | NONE SENGAJA TIDAK IKUT. Cakupan itu adalah pernyataan "tidak ada
+        | akses" yang ditulis seseorang dengan sadar di Role Permission, dan
+        | melonggarkannya di sini akan membatalkan pernyataan itu diam-diam.
+        |----------------------------------------------------------------------
+        */
+        $query->where(function ($grup) use ($user, $context, $table, $scope): void {
+            $grup->where(function ($cakupan) use ($context, $table, $scope): void {
+                self::terapkanCakupan($cakupan, $context, $table, $scope);
+            });
+
+            if ($scope !== 'NONE' && $user->id) {
+                $grup->orWhere($table . '.created_by', $user->id);
+            }
+        });
+    }
+
+    /**
+     * Cakupan OWN_DEPARTMENT / OWN_CABANG, tanpa kelonggaran apa pun.
+     *
+     * Dipisah dari applyScopeOnly supaya jalur "dokumen sendiri" di sana
+     * membungkusnya sebagai satu kesatuan. Digabung, `orWhere` miliknya akan
+     * berdampingan dengan `whereIn` di sini pada tingkat yang sama -- dan
+     * OR yang bersebelahan dengan AND tanpa kurung adalah cara paling pelan
+     * untuk membocorkan seluruh tabel.
+     */
+    private static function terapkanCakupan(
+        $query,
+        array $context,
+        string $table,
+        string $scope,
+    ): void {
         if ($scope === 'OWN_DEPARTMENT') {
             $context['departmentIds']->isEmpty()
                 ? $query->whereRaw('1 = 0')
@@ -164,6 +215,54 @@ class PettyCashVisibility
 
         // NONE atau scope tidak dikenal.
         $query->whereRaw('1 = 0');
+    }
+
+    /**
+     * Hanya dokumen yang SEDANG menunggu keputusan akun ini.
+     *
+     * Bedanya dengan jalur penyetuju di apply(): yang itu menjawab "boleh
+     * dilihat", yang ini menjawab "sedang di meja saya". Seorang penyetuju
+     * step 3 boleh melihat dokumen yang masih di step 1 -- ia memang perlu
+     * tahu apa yang akan sampai kepadanya -- tetapi dokumen itu bukan
+     * pekerjaannya hari ini.
+     *
+     * STEP BERJALANNYA IKUT DIPERIKSA, dan itu yang membuat saringan ini
+     * sama persis dengan tombol Setujui di barisnya. Tanpa pemeriksaan step,
+     * saringan akan memunculkan dokumen yang tidak punya tombol apa pun --
+     * dan daftar berisi pekerjaan yang tidak bisa dikerjakan lebih buruk
+     * daripada daftar kosong, sebab yang membacanya mengira tombolnya rusak.
+     * Lihat PettyCashApprovalService::getUserCurrentApproval(), yang
+     * dipetakan baris demi baris oleh kueri ini.
+     *
+     * Kunci asingnya disebut langsung: kelas ini memang hanya melayani
+     * petty cash dan top up, dan keduanya memakai petty_cash_id.
+     *
+     * @param  Collection<int, int>  $roleIds
+     */
+    public static function waitingForMe(
+        Builder $query,
+        User $user,
+        Collection $roleIds,
+        string $table,
+        string $approvalTable,
+        string $approvalRelation = 'approvals',
+        string $foreignKey = 'petty_cash_id',
+    ): void {
+        $query->whereHas(
+            $approvalRelation,
+            function ($baris) use ($user, $roleIds, $table, $approvalTable, $foreignKey): void {
+                $baris->where($approvalTable . '.status', PettyCashApproval::STATUS_WAITING);
+
+                $baris->whereRaw(
+                    $approvalTable . '.step_order = (select min(langkah.step_order) from '
+                    . $approvalTable . ' as langkah where langkah.' . $foreignKey . ' = '
+                    . $table . '.id and langkah.status = ?)',
+                    [PettyCashApproval::STATUS_WAITING],
+                );
+
+                self::applyApproverMatch($baris, $user, $roleIds, $approvalTable);
+            },
+        );
     }
 
     /**

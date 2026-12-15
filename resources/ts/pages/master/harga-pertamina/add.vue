@@ -2,6 +2,7 @@
 import { useRoute, useRouter } from 'vue-router'
 import axios from '@axios'
 import { ref, onMounted } from 'vue'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 const router = useRouter()
 const route = useRoute()
@@ -87,6 +88,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value && editId.value) {
       await axios.put(`/master/harga-pertamina/${editId.value}`, payload)
     } else {
@@ -99,6 +102,8 @@ const save = async () => {
   } catch (e) {
     console.error(e)
     alert('Gagal menyimpan data')
+  } finally {
+    closeAlert()
   }
 }
 onMounted(async () => {
@@ -135,18 +140,18 @@ const unformatNumber = (value: any) => {
       <!-- Periode -->
       <VRow>
         <VCol cols="12" md="6">
-          <VTextField
+          <AppDateTimePicker
             v-model="formMain.periode_awal"
             label="Periode Awal *"
-            type="date"
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
 
         <VCol cols="12" md="6">
-          <VTextField
+          <AppDateTimePicker
             v-model="formMain.periode_akhir"
             label="Periode Akhir *"
-            type="date"
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
       </VRow>

@@ -1569,7 +1569,7 @@ onBeforeUnmount(() => {
                   v-model="createForm.approval_document_type"
                   label="Jenis Dokumen"
                   :error-messages="fieldErrors.approval_document_type"
-                  hint="Contoh: FPU, CLAIM, BDV. Otomatis disimpan huruf besar."
+                  hint="Contoh: FPU, CLAIM, OTHER_PAYMENT. Otomatis disimpan huruf besar."
                   persistent-hint
                 />
               </VCol>
@@ -2517,7 +2517,7 @@ onBeforeUnmount(() => {
                   v-model="approvalForm.approval_document_type"
                   label="Jenis Dokumen"
                   :error-messages="approvalFieldErrors.approval_document_type"
-                  hint="Contoh: FPU, CLAIM, BDV. Dikosongkan akan melepas module ini dari Approval Flow."
+                  hint="Contoh: FPU, CLAIM, OTHER_PAYMENT. Dikosongkan akan melepas module ini dari Approval Flow."
                   persistent-hint
                 />
               </VCol>

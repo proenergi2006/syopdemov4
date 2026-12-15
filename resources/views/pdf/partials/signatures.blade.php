@@ -58,7 +58,7 @@
     |--------------------------------------------------------------------------
     | Label kolomnya, bila pemanggilnya menitipkan yang lain
     |--------------------------------------------------------------------------
-    | Lahir bersama cetakan BDV, satu-satunya yang bisa berbahasa Inggris.
+    | Lahir bersama cetakan Other Payment, satu-satunya yang bisa berbahasa Inggris.
     | Bawaannya tetap kalimat Indonesia yang selama ini tertulis di sini,
     | jadi keempat cetakan lain -- yang tidak menitipkan apa pun -- keluar
     | sama huruf demi huruf seperti sebelumnya.

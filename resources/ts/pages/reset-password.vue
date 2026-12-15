@@ -9,7 +9,7 @@ import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import axios from '@axios'
 import LanguageSwitcher from '@/layouts/components/NavBarI18n.vue'
-import { showErrorToast } from '@/utils/alert'
+import { closeAlert, showErrorToast, showLoadingAlert } from '@/utils/alert'
 import { clearAuthSession } from '@/router'
 
 const { t } = useI18n()
@@ -255,6 +255,8 @@ async function submitResetPassword(): Promise<void> {
   submitLoading.value = true
 
   try {
+    showLoadingAlert()
+
     await axios.post('/auth/reset-password', {
       token: token.value,
       email: email.value,
@@ -299,6 +301,8 @@ async function submitResetPassword(): Promise<void> {
     })
   }
   finally {
+    closeAlert()
+
     submitLoading.value = false
   }
 }

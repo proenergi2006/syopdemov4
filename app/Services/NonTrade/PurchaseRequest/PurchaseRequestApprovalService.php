@@ -94,7 +94,7 @@ class PurchaseRequestApprovalService
         | sejak saat itu ia bisa menyetujui pengajuannya sendiri, dan tidak
         | ada satu pun catatan yang memperlihatkannya.
         |
-        | Penjaga yang sama sudah ada di FPU, Claim, Realisasi, dan BDV.
+        | Penjaga yang sama sudah ada di FPU, Claim, Realisasi, dan Other Payment.
         */
         if ($this->isRequester($purchaseRequest, $user)) {
             return null;

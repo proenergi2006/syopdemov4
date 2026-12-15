@@ -8,12 +8,13 @@ use App\Http\Controllers\Api\ImpersonationController;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Route;
 
-use App\Http\Controllers\Api\BdvController;
+use App\Http\Controllers\Api\OtherPaymentController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\AccurateController;
 use App\Http\Controllers\Api\GainLossInventoryController;
 use App\Http\Controllers\Api\GoodsReceiptInventoryController;
 use App\Http\Controllers\Api\GoodsReceiveController;
+use App\Http\Controllers\Api\JournalVoucherController;
 use App\Http\Controllers\Api\Master\ApprovalFlowController;
 use App\Http\Controllers\Api\Master\WilayahController;
 use App\Http\Controllers\Api\Master\CabangController;
@@ -104,15 +105,15 @@ Route::get('/auth/reset-password/verify', [AuthController::class, 'verifyResetTo
 Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
 /*
 |--------------------------------------------------------------------------
-| Cetakan BDV
+| Cetakan Other Payment
 |--------------------------------------------------------------------------
 | DIDAFTARKAN SEBELUM GROUP AUTH DI BAWAH, dan urutan itu bukan selera.
 |
 | Laravel mencocokkan rute menurut urutan pendaftarannya. Di dalam group
-| itu ada 'cash-bank/bdv/{publicId}' bersegmen bebas (.*) -- ia ditulis
+| itu ada 'cash-bank/other-payment/{publicId}' bersegmen bebas (.*) -- ia ditulis
 | begitu karena id terenkripsinya memuat garis miring. Didaftarkan
 | sesudahnya, rute ini tidak akan pernah tercapai: yang di atas lebih dulu
-| mencocoki 'bdv/<id>/print-signed' dengan publicId = '<id>/print-signed',
+| mencocoki 'other-payment/<id>/print-signed' dengan publicId = '<id>/print-signed',
 | lalu middleware auth-nya menjawab "Unauthenticated." pada tautan yang
 | justru sengaja dibuat tanpa token.
 |
@@ -126,9 +127,9 @@ Route::post('/auth/reset-password', [AuthController::class, 'resetPassword']);
 |--------------------------------------------------------------------------
 */
 Route::get(
-    '/cash-bank/bdv/{publicId}/print-signed',
-    [BdvController::class, 'printSigned']
-)->name('cash-bank.bdv.print-signed')
+    '/cash-bank/other-payment/{publicId}/print-signed',
+    [OtherPaymentController::class, 'printSigned']
+)->name('cash-bank.other-payment.print-signed')
     ->where('publicId', '.*')
     ->middleware('signed:relative');
 
@@ -1259,10 +1260,43 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [PettyCashController::class, 'eligibleClaims'],
             );
 
-            /* Panel dashboard ADH: saldo kas kecilnya dan peringatannya. */
+            /*
+            | Panel dashboard pemegang kas kecil: saldonya dan peringatannya.
+            | Butuh petty_cash.view_balance -- pemohon tidak melihat panel ini.
+            */
             Route::get(
                 'petty-cash/my-ceilings',
                 [PettyCashController::class, 'myCeilings'],
+            );
+
+            /*
+            | Riwayat mutasi kas kecil, untuk yang memegangnya.
+            |
+            | Didaftarkan sebelum apiResource petty-cash, kalau tidak segmen
+            | "my-ceilings" tertangkap sebagai publicId dokumen.
+            */
+            Route::get(
+                'petty-cash/my-ceilings/{publicId}/ledger',
+                [PettyCashController::class, 'ceilingLedger'],
+            );
+
+            /*
+            | Pilihan cabang pada formulir, TANPA saldo. Dipakai pemohon.
+            | Sengaja tidak menumpang my-ceilings: lihat myBranches().
+            */
+            Route::get(
+                'petty-cash/my-branches',
+                [PettyCashController::class, 'myBranches'],
+            );
+
+            /*
+            | Cetakan PDF: layar meminta URL bertanda tangan, lalu membukanya
+            | di tab baru. Didaftarkan sebelum apiResource, kalau tidak
+            | segmennya tertangkap sebagai publicId.
+            */
+            Route::post(
+                'petty-cash/{publicId}/print-url',
+                [PettyCashController::class, 'generatePrintUrl'],
             );
 
             Route::patch(
@@ -1280,10 +1314,26 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [PettyCashController::class, 'reject'],
             );
 
-            /* Pencairan: di sini plafon terpotong dan claim menjadi PAID. */
+            /*
+            | Pilihan ketiga di meja approver, di samping setujui dan tolak.
+            |
+            | TANPA permission tersendiri: yang menentukan siapa berdiri di
+            | meja itu adalah rantai approval, bukan matriks izin. Lihat
+            | PettyCashController::returnForRevision().
+            */
             Route::patch(
-                'petty-cash/{publicId}/disburse',
-                [PettyCashController::class, 'disburse'],
+                'petty-cash/{publicId}/return-for-revision',
+                [PettyCashController::class, 'returnForRevision'],
+            );
+
+            /*
+            | Penerimaan uang oleh pemohonnya: di sini saldo kas kecil
+            | terpotong dan claim-claimnya menjadi PAID. Tanpa permission --
+            | gerbangnya kepemilikan dokumen.
+            */
+            Route::patch(
+                'petty-cash/{publicId}/receive',
+                [PettyCashController::class, 'receive'],
             );
 
             Route::patch(
@@ -1312,6 +1362,18 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [PettyCashTopupController::class, 'ceilingState'],
             );
 
+            /*
+            | Petty cash yang uangnya sudah keluar dalam sebuah rentang
+            | tanggal -- dasar perhitungan nominal top up.
+            |
+            | Didaftarkan SEBELUM apiResource di bawah: 'eligible-petty-cash'
+            | akan ikut tercocoki sebagai {publicId} kalau urutannya terbalik.
+            */
+            Route::get(
+                'petty-cash-topup/eligible-petty-cash',
+                [PettyCashTopupController::class, 'eligiblePettyCash'],
+            );
+
             Route::patch(
                 'petty-cash-topup/{publicId}/submit',
                 [PettyCashTopupController::class, 'submit'],
@@ -1330,6 +1392,18 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             Route::patch(
                 'petty-cash-topup/{publicId}/cancel',
                 [PettyCashTopupController::class, 'cancel'],
+            );
+
+            /*
+            | Pilihan ketiga di meja approver, di samping setujui dan tolak.
+            |
+            | TANPA permission tersendiri: yang menentukan siapa berdiri di
+            | meja itu adalah rantai approval, bukan matriks izin. Lihat
+            | PettyCashTopupController::returnForRevision().
+            */
+            Route::patch(
+                'petty-cash-topup/{publicId}/return-for-revision',
+                [PettyCashTopupController::class, 'returnForRevision'],
             );
 
             Route::apiResource(
@@ -1373,7 +1447,7 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
     | terpisah dari Pengajuan Dana: yang di sana adalah permintaan uang, yang
     | di sini adalah pengeluarannya.
     |
-    | Isinya sekarang baru BDV -- voucher pencairan lewat bank atas dokumen
+    | Isinya sekarang baru Other Payment -- voucher pencairan lewat bank atas dokumen
     | yang sudah disetujui dan berkasnya sudah diterima, untuk sekarang FPU
     | dan Claim.
     |
@@ -1390,23 +1464,23 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             | blok Petty Cash di grup Pengajuan Dana.
             */
             Route::get(
-                'bdv/options',
-                [BdvController::class, 'options'],
+                'other-payment/options',
+                [OtherPaymentController::class, 'options'],
             );
 
             Route::get(
-                'bdv/available-documents',
-                [BdvController::class, 'availableDocuments'],
+                'other-payment/available-documents',
+                [OtherPaymentController::class, 'availableDocuments'],
             );
 
             Route::get(
-                'bdv/document-detail',
-                [BdvController::class, 'documentDetail'],
+                'other-payment/document-detail',
+                [OtherPaymentController::class, 'documentDetail'],
             );
 
             Route::get(
-                'bdv',
-                [BdvController::class, 'index'],
+                'other-payment',
+                [OtherPaymentController::class, 'index'],
             );
 
             /*
@@ -1414,28 +1488,28 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             | dan approval flow-nya menyusul sebagai pintu tersendiri.
             */
             Route::post(
-                'bdv',
-                [BdvController::class, 'store'],
+                'other-payment',
+                [OtherPaymentController::class, 'store'],
             );
 
             Route::put(
-                'bdv/{publicId}',
-                [BdvController::class, 'update'],
+                'other-payment/{publicId}',
+                [OtherPaymentController::class, 'update'],
             )->where('publicId', '.*');
 
             /*
             | Menghapus. Hanya draft, dan dokumennya ikut dihapus di Accurate
-            | lebih dulu -- lihat keterangan panjang pada BdvController::destroy.
+            | lebih dulu -- lihat keterangan panjang pada OtherPaymentController::destroy.
             */
             Route::delete(
-                'bdv/{publicId}',
-                [BdvController::class, 'destroy'],
+                'other-payment/{publicId}',
+                [OtherPaymentController::class, 'destroy'],
             )->where('publicId', '.*');
 
             /*
             | Mengajukan dan memutuskan.
             |
-            | Ketiganya didaftarkan SEBELUM 'bdv/{publicId}' yang bersegmen
+            | Ketiganya didaftarkan SEBELUM 'other-payment/{publicId}' yang bersegmen
             | bebas, dan itu bukan kerapian belaka: publicId berupa hasil
             | enkripsi yang bisa memuat '/', sehingga pola bebas di bawah akan
             | menelan 'submit', 'approve', dan 'reject' sebagai bagian dari id
@@ -1446,37 +1520,37 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             | approval dan memindahkan statusnya.
             */
             Route::post(
-                'bdv/{publicId}/submit',
-                [BdvController::class, 'submit'],
+                'other-payment/{publicId}/submit',
+                [OtherPaymentController::class, 'submit'],
             )->where('publicId', '.*');
 
             Route::post(
-                'bdv/{publicId}/approve',
-                [BdvController::class, 'approve'],
+                'other-payment/{publicId}/approve',
+                [OtherPaymentController::class, 'approve'],
             )->where('publicId', '.*');
 
             Route::post(
-                'bdv/{publicId}/reject',
-                [BdvController::class, 'reject'],
+                'other-payment/{publicId}/reject',
+                [OtherPaymentController::class, 'reject'],
             )->where('publicId', '.*');
 
             /*
             | Kembalikan ke pemohon untuk direvisi.
             |
             | Pintu KETIGA di meja yang sama dengan Setujui dan Tolak, bukan
-            | pintu Finance seperti pada FPU dan Claim. BDV tidak punya meja
+            | pintu Finance seperti pada FPU dan Claim. Other Payment tidak punya meja
             | penerimaan berkas: begitu disetujui penuh ia langsung menjadi
             | dasar pencairan, jadi satu-satunya yang pernah berhak menyuruh
             | memperbaikinya adalah approver yang sedang memegangnya.
             |
             | POST, bukan PATCH, supaya seragam dengan submit/approve/reject
             | di atasnya -- di modul ini ketiganya POST. Dan didaftarkan
-            | sebelum 'bdv/{publicId}' yang bersegmen bebas, dengan alasan
+            | sebelum 'other-payment/{publicId}' yang bersegmen bebas, dengan alasan
             | yang sama seperti ketiganya.
             */
             Route::post(
-                'bdv/{publicId}/return-for-revision',
-                [BdvController::class, 'returnForRevision'],
+                'other-payment/{publicId}/return-for-revision',
+                [OtherPaymentController::class, 'returnForRevision'],
             )->where('publicId', '.*');
 
             /*
@@ -1486,8 +1560,8 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             | jadi ia tetap butuh token seperti pintu lainnya.
             */
             Route::post(
-                'bdv/{publicId}/print-url',
-                [BdvController::class, 'generatePrintUrl'],
+                'other-payment/{publicId}/print-url',
+                [OtherPaymentController::class, 'generatePrintUrl'],
             )->where('publicId', '.*');
 
             /*
@@ -1501,8 +1575,75 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             | modul pengajuan dana.
             */
             Route::get(
-                'bdv/{publicId}',
-                [BdvController::class, 'show'],
+                'other-payment/{publicId}',
+                [OtherPaymentController::class, 'show'],
+            )->where('publicId', '.*');
+        });
+
+    /*
+    |--------------------------------------------------------------------------
+    | GENERAL LEDGER
+    |--------------------------------------------------------------------------
+    | Buku besar. Isinya sekarang baru Journal Voucher (Jurnal Umum) -- jurnal
+    | atas dokumen yang sudah disetujui, dan untuk sekarang jenisnya baru satu:
+    | Top Up Petty Cash.
+    |
+    | Tahap ini mencakup membaca, menyimpan, mengubah, dan menghapus. Alur
+    | approval BELUM ada, jadi belum ada submit/approve/reject di sini --
+    | penambahannya kelak mengikuti urutan pendaftaran yang sama dengan Other
+    | Payment di atas.
+    |--------------------------------------------------------------------------
+    */
+    Route::prefix('general-ledger')
+        ->name('general-ledger.')
+        ->group(function () {
+            /*
+            | Rute statis didaftarkan LEBIH DULU, dengan alasan yang sama
+            | seperti pada blok Other Payment: publicId di bawah bersegmen
+            | bebas (.*) karena hasil enkripsinya bisa memuat garis miring,
+            | dan ditaruh di atas ia akan menelan 'options',
+            | 'available-documents', dan 'document-detail' sebagai id.
+            */
+            Route::get(
+                'journal-voucher/options',
+                [JournalVoucherController::class, 'options'],
+            );
+
+            Route::get(
+                'journal-voucher/available-documents',
+                [JournalVoucherController::class, 'availableDocuments'],
+            );
+
+            Route::get(
+                'journal-voucher/document-detail',
+                [JournalVoucherController::class, 'documentDetail'],
+            );
+
+            Route::get(
+                'journal-voucher',
+                [JournalVoucherController::class, 'index'],
+            );
+
+            /* Selalu lahir sebagai DRAFT. */
+            Route::post(
+                'journal-voucher',
+                [JournalVoucherController::class, 'store'],
+            );
+
+            Route::put(
+                'journal-voucher/{publicId}',
+                [JournalVoucherController::class, 'update'],
+            )->where('publicId', '.*');
+
+            Route::delete(
+                'journal-voucher/{publicId}',
+                [JournalVoucherController::class, 'destroy'],
+            )->where('publicId', '.*');
+
+            /* Didaftarkan PALING AKHIR -- lihat keterangan di atas. */
+            Route::get(
+                'journal-voucher/{publicId}',
+                [JournalVoucherController::class, 'show'],
             )->where('publicId', '.*');
         });
 
@@ -1683,6 +1824,11 @@ Route::get(
     '/fund-request/claim/{publicId}/print-signed',
     [ClaimController::class, 'printSigned']
 )->name('fund-request.claim.print-signed')->middleware('signed:relative');
+
+Route::get(
+    '/fund-request/petty-cash/{publicId}/print-signed',
+    [PettyCashController::class, 'printSigned']
+)->name('fund-request.petty-cash.print-signed')->middleware('signed:relative');
 
 Route::get(
     '/business-trip/perdin/{publicId}/print-signed',

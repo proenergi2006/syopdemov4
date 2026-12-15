@@ -255,6 +255,26 @@ class MasterVendorController extends Controller
 
                 /*
             |--------------------------------------------------------------------------
+            | Vendor yang didaftarkan sendiri selalu terlihat
+            |--------------------------------------------------------------------------
+            | Jalur yang setara dengan jalur approver di bawahnya. Cakupan
+            | membatasi vendor yang didaftarkan ORANG LAIN; ia tidak pernah
+            | dimaksudkan menyembunyikan vendor dari yang mendaftarkannya.
+            |
+            | NONE sengaja tidak ikut -- cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission. Lihat
+            | keterangan lengkapnya di PettyCashVisibility::applyScopeOnly().
+            |--------------------------------------------------------------------------
+            */
+                if ($viewScope !== 'NONE' && $user->id) {
+                    $visibilityQuery->orWhere(
+                        'master_vendor.created_by',
+                        $user->id,
+                    );
+                }
+
+                /*
+            |--------------------------------------------------------------------------
             | Tetap tampilkan Vendor yang melibatkan user sebagai approver
             |--------------------------------------------------------------------------
             */

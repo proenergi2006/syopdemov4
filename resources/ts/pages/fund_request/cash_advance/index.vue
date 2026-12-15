@@ -17,6 +17,9 @@ import DecisionDialog from '@/components/approval/DecisionDialog.vue'
 import { formatAuditDateTime, formatDate, formatNumberWithoutRp } from '@/utils/textFormatter'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
 import { usePolling } from '@core/composable/usePolling'
+import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { useNavigationStore } from '@/stores/navigation'
 import { usePermissionStore } from '@/stores/permission'
 import RevisionHistory from '@/components/fund_request/RevisionHistory.vue'
@@ -113,6 +116,16 @@ const isCheckingPermission = ref(true)
 
 const loading = ref(false)
 const loadError = ref(false)
+
+/* Jam penyegaran terakhir. Keterangannya di useRefreshStamp. */
+const {
+  disegarkanPada,
+  gagalBeruntun,
+  jamSegar,
+  tandaiBerhasil,
+  tandaiGagal,
+} = useRefreshStamp()
+
 const rows = ref<CashAdvanceRow[]>([])
 
 const searchQuery = ref('')
@@ -707,10 +720,63 @@ const bulkLoading = ref(false)
 */
 let nomorPermintaanDaftar = 0
 
-const fetchCashAdvances = async (): Promise<void> => {
+/* Angka halaman dari meta jawaban, beserta nilai bakunya masing-masing. */
+const bacaHalaman = (meta?: Record<string, unknown>): void => {
+  totalData.value = Number(meta?.total ?? rows.value.length ?? 0)
+  totalPage.value = Number(meta?.last_page ?? 1)
+  currentPage.value = Number(meta?.current_page ?? 1)
+}
+
+/* Daftar dikosongkan hanya pada kegagalan yang terdengar -- lihat di bawah. */
+const kosongkanDaftar = (): void => {
+  rows.value = []
+  totalData.value = 0
+  totalPage.value = 1
+}
+
+/*
+| Penanganan kegagalan muat daftar, dipisah dari fetch-nya supaya alur
+| jawaban yang berhasil tetap bisa dibaca sekali lihat.
+*/
+const tanganiGagalMuat = (error: unknown, diam: boolean): void => {
+  /*
+   * 401 tidak dimunculkan sebagai toast karena user sudah dialihkan ke
+   * halaman login oleh interceptor.
+   */
+  if ((error as any)?.response?.status === 401) {
+    kosongkanDaftar()
+
+    return
+  }
+
+  loadError.value = true
+
+  console.error('[Cash Advance] FETCH ERROR:', error)
+
+  if (tandaiGagal(diam)) {
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: getApiErrorMessage(error, t('cashAdvance.list.toast.loadFailed')),
+    })
+  }
+
+  /*
+  | Penyegaran senyap TIDAK mengosongkan tabel: ia akan menghapus data yang
+  | masih benar dan masih terbaca, tanpa ada yang menyentuh apa pun. Yang basi
+  | lebih berguna daripada yang lenyap, dan basinya sudah ditandai jam
+  | penyegaran di kepala tabel.
+  */
+  if (!diam)
+    kosongkanDaftar()
+}
+
+const fetchCashAdvances = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
   const nomorPermintaan = ++nomorPermintaanDaftar
 
-  loading.value = true
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -749,40 +815,17 @@ const fetchCashAdvances = async (): Promise<void> => {
 
     submissionLimit.value = payload?.submission_limit ?? null
 
-    totalData.value = Number(payload?.meta?.total ?? rows.value.length ?? 0)
-    totalPage.value = Number(payload?.meta?.last_page ?? 1)
-    currentPage.value = Number(payload?.meta?.current_page ?? 1)
+    bacaHalaman(payload?.meta)
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   }
   catch (error: unknown) {
     /* Kegagalan dari permintaan basi juga tidak boleh mengubah layar. */
     if (nomorPermintaan !== nomorPermintaanDaftar)
       return
-    const status = (error as any)?.response?.status
 
-    /*
-     * 401 tidak dimunculkan sebagai toast karena user sudah dialihkan ke
-     * halaman login oleh interceptor.
-     */
-    if (status === 401) {
-      rows.value = []
-      totalData.value = 0
-      totalPage.value = 1
-
-      return
-    }
-
-    loadError.value = true
-
-    console.error('[Cash Advance] FETCH ERROR:', error)
-
-    showErrorToast({
-      title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('cashAdvance.list.toast.loadFailed')),
-    })
-
-    rows.value = []
-    totalData.value = 0
-    totalPage.value = 1
+    tanganiGagalMuat(error, diam)
   }
   finally {
     /*
@@ -790,13 +833,38 @@ const fetchCashAdvances = async (): Promise<void> => {
     | Bila tidak, jawaban basi akan memadamkannya padahal permintaan yang
     | lebih baru masih berjalan.
     */
-    if (nomorPermintaan === nomorPermintaanDaftar)
+    if (nomorPermintaan === nomorPermintaanDaftar && !diam)
       loading.value = false
   }
 }
 
-usePolling(fetchCashAdvances, {
-  interval: 30000,
+/*
+| Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
+|
+| Begitu ada kabar baru untuk modul ini, daftarnya ikut disegarkan -- senyap,
+| dalam hitungan detik, tanpa halaman ini ikut bertanya ke server sesering
+| loncengnya. Kode modulnya yang diminta, bukan nama event-nya; lihat
+| useNotificationRefresh untuk alasannya.
+*/
+const bolehSegarkanDaftar = (): boolean =>
+  !bulkLoading.value && selectedIds.value.length === 0
+
+useNotificationRefresh(
+  'cash_advance',
+  () => fetchCashAdvances({ diam: true }),
+  bolehSegarkanDaftar,
+)
+
+/*
+| Jaring pengaman: 2 menit, bukan 30 detik.
+|
+| Tidak setiap perubahan mengirimi orang ini notifikasi, dan lonceng hanya
+| menembak saat jumlah yang BELUM DIBACA naik -- kabar yang sudah terbaca
+| duluan tidak menembakkan apa pun. Polling menutup celah itu; ia tidak perlu
+| cepat karena bukan dia lagi jalur utamanya.
+*/
+usePolling(() => fetchCashAdvances({ diam: true }), {
+  interval: 120000,
 
   /*
   | Penyegaran otomatis ditahan pada dua keadaan, dan keduanya adalah saat
@@ -809,7 +877,7 @@ usePolling(fetchCashAdvances, {
   |
   | Jadwalnya tidak berhenti; giliran yang ditahan hanya dilewati.
   */
-  canPoll: () => !bulkLoading.value && selectedIds.value.length === 0,
+  canPoll: bolehSegarkanDaftar,
 })
 
 /**
@@ -1373,7 +1441,7 @@ const submitCashAdvance = async (row: CashAdvanceRow): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.toast.submitSuccessFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1469,7 +1537,7 @@ const approveCashAdvance = async (catatan: string | null): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.approve.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1568,7 +1636,7 @@ const returnForRevision = async (alasan: string | null): Promise<void> => {
       text: response.data?.message || t('common.revision.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
   }
   catch (error: unknown) {
     closeAlert()
@@ -1632,7 +1700,7 @@ const rejectCashAdvance = async (catatan: string | null): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.reject.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1688,7 +1756,7 @@ const cancelCashAdvance = async (): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.cancel.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -1872,7 +1940,7 @@ const runBulkAction = async (): Promise<void> => {
 
     clearSelection()
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2046,7 +2114,7 @@ const submitRevise = async (): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.receive.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2124,7 +2192,7 @@ const submitUnreceive = async (): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.unreceive.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2193,7 +2261,7 @@ const openReceive = async (row: CashAdvanceRow): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.receive.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2332,7 +2400,7 @@ const openDisburse = async (row: CashAdvanceRow): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.disburse.successFallback'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2376,7 +2444,7 @@ const openDelete = async (row: CashAdvanceRow): Promise<void> => {
       text: response.data?.message || t('cashAdvance.list.toast.deleteSuccess'),
     })
 
-    await fetchCashAdvances()
+    await fetchCashAdvances({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -3285,6 +3353,13 @@ onMounted(async () => {
         </VBtn>
 
         <VSpacer />
+
+        <!-- Pasangan wajib dari penyegaran senyap; lihat useRefreshStamp. -->
+        <ListRefreshStamp
+          :at="disegarkanPada"
+          :time="jamSegar"
+          :failures="gagalBeruntun"
+        />
 
         <VChip
           v-if="loading"

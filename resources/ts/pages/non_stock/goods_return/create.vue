@@ -1587,6 +1587,7 @@ onMounted(async () => {
                 clearable
                 :config="{
                   dateFormat: 'Y-m-d',
+                  position: 'below',
                 }"
                 :disabled="isSaving"
                 :error-messages="

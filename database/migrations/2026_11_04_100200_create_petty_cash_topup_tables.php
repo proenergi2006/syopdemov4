@@ -41,8 +41,10 @@ return new class extends Migration
             $table->id();
 
             /*
-            | Format : PTCT/{cabang}/{department}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
-            | Contoh : PTCT/SLW/FIN/26/XI/002
+            | Format : TUPC/{cabang}/{department}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
+            | Contoh : TUPC/SLW/FIN/26/XI/002
+            |
+            | Susunannya ditetapkan PettyCashNumberService, bukan di sini.
             */
             $table->string('topup_number')->unique();
 

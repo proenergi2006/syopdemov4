@@ -8,6 +8,7 @@ import {
 import { useI18n } from 'vue-i18n'
 import { VForm } from 'vuetify/components'
 import axios from '@axios'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 const { t } = useI18n()
 
@@ -116,6 +117,8 @@ async function sendResetLink(): Promise<void> {
   submitLoading.value = true
 
   try {
+    showLoadingAlert()
+
     await axios.post('/auth/forgot-password', {
       email: email.value,
     })
@@ -150,6 +153,8 @@ async function sendResetLink(): Promise<void> {
     emailError.value = t('auth.forgotPassword.errors.generic')
   }
   finally {
+    closeAlert()
+
     submitLoading.value = false
   }
 }

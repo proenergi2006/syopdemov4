@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios';
 import { computed, onMounted, ref, watch } from 'vue';
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Opt = { id: number; name: string }
 
@@ -252,6 +253,8 @@ async function save() {
 
   isSaving.value = true
   try {
+    showLoadingAlert()
+
     const payload = {
       marketing_id: form.value.marketing_id,
       nama_perusahaan: form.value.nama_perusahaan,
@@ -279,6 +282,8 @@ async function save() {
     console.error('save customer error', e)
     alert(e?.response?.data?.message ?? 'Gagal simpan')
   } finally {
+    closeAlert()
+
     isSaving.value = false
   }
 }
@@ -286,10 +291,14 @@ async function save() {
 async function removeRow(r: CustomerRow) {
   if (!confirm(`Hapus customer: ${r.nama_perusahaan}?`)) return
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/customers/${r.id}`)
     await fetchList()
   } catch (e) {
     console.error('delete customer error', e)
+  } finally {
+    closeAlert()
   }
 }
 

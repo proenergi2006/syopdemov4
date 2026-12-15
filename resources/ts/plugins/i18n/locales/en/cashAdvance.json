@@ -203,11 +203,11 @@
             "blockedOverdueTitle": "You cannot submit a new cash advance yet — a realization is past its deadline.",
             "blockedTooManyTitle": "You cannot submit a new cash advance yet — the outstanding limit is full.",
             "countIsNotTheCause": "The count itself is still under the limit ({count} of {max}) — what is holding you back is the realization, not the count.",
-        "perBranchTitle": "Your cash advance quota is counted per branch:",
-        "branchCounter": "{branch} — {count} of {max} running",
-        "branchFull": "quota is full",
-        "branchOverdue": "one is past {days} days",
-        "allBranchesBlocked": "Every one of your branches is held up, so there is no room for a new cash advance yet."
+            "perBranchTitle": "Your cash advance quota is counted per branch:",
+            "branchCounter": "{branch} — {count} of {max} running",
+            "branchFull": "quota is full",
+            "branchOverdue": "one is past {days} days",
+            "allBranchesBlocked": "Every one of your branches is held up, so there is no room for a new cash advance yet."
         },
         "revise": {
             "title": "Receive Cash Advance {nomor}",

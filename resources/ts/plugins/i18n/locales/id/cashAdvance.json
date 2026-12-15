@@ -1,13 +1,13 @@
 {
     "status": {
         "all": "Semua",
-        "approved": "Approved",
-        "cancelled": "Cancelled",
+        "approved": "Disetujui",
+        "cancelled": "Dibatalkan",
         "disbursed": "Sudah Dibayarkan",
         "draft": "Draft",
-        "inProgress": "In Progress",
+        "inProgress": "Proses Approval",
         "received": "Diterima",
-        "rejected": "Rejected",
+        "rejected": "Ditolak",
         "needRevision": "Butuh Revisi"
     },
     "list": {
@@ -203,11 +203,11 @@
             "blockedOverdueTitle": "Belum bisa mengajukan FPU baru — ada realisasi yang lewat batas.",
             "blockedTooManyTitle": "Belum bisa mengajukan FPU baru — batas FPU berjalan sudah penuh.",
             "countIsNotTheCause": "Jumlahnya sendiri masih di bawah batas ({count} dari {max}) — yang menahan realisasinya, bukan jumlahnya.",
-        "perBranchTitle": "Jatah FPU Anda dihitung per cabang:",
-        "branchCounter": "{branch} — {count} dari {max} berjalan",
-        "branchFull": "jatahnya penuh",
-        "branchOverdue": "ada yang lewat {days} hari",
-        "allBranchesBlocked": "Seluruh cabang Anda sedang tertahan, jadi belum ada tempat untuk FPU baru."
+            "perBranchTitle": "Jatah FPU Anda dihitung per cabang:",
+            "branchCounter": "{branch} — {count} dari {max} berjalan",
+            "branchFull": "jatahnya penuh",
+            "branchOverdue": "ada yang lewat {days} hari",
+            "allBranchesBlocked": "Seluruh cabang Anda sedang tertahan, jadi belum ada tempat untuk FPU baru."
         },
         "revise": {
             "title": "Terima Berkas FPU {nomor}",

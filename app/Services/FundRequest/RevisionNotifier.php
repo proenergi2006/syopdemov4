@@ -2,13 +2,15 @@
 
 namespace App\Services\FundRequest;
 
-use App\Models\BankDisbursementVoucher;
+use App\Models\OtherPayment;
 use App\Models\BusinessTrip;
 use App\Models\CashAdvance;
 use App\Models\CashAdvanceRealization;
 use App\Models\Claim;
 use App\Models\FundRequestRevision;
 use App\Models\Notification;
+use App\Models\PettyCash;
+use App\Models\PettyCashTopup;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
 use App\Models\User;
@@ -99,22 +101,43 @@ class RevisionNotifier
         ],
 
         /*
-        | BDV, sejak 26 Nov 2026.
+        | Other Payment, sejak 26 Nov 2026.
         |
         | Ikut di sini dengan alasan yang sama seperti PR dan PO: yang
         | disamakan bukan jenis dokumennya, melainkan peristiwanya.
         | Dikembalikan, dikerjakan, diajukan ulang -- tiga kalimat yang
         | berbunyi sama di mana pun.
         |
-        | Bedanya hanya satu, dan itu di pemanggilnya: BDV tidak punya
+        | Bedanya hanya satu, dan itu di pemanggilnya: Other Payment tidak punya
         | email, jadi yang dipanggil hanya servis ini, tanpa MailService di
         | sebelahnya.
         */
-        BankDisbursementVoucher::class => [
-            'code' => 'bdv',
-            'url' => '/cash_bank/bdv',
-            'number' => 'bdv_number',
-            'label' => 'BDV',
+        OtherPayment::class => [
+            'code' => 'other_payment',
+            'url' => '/cash_bank/other_payment',
+            'number' => 'other_payment_number',
+            'label' => 'Other Payment',
+        ],
+
+        /*
+        | Petty Cash, sejak 2 Des 2026. Tanpa email, sama seperti Other Payment.
+        */
+        PettyCash::class => [
+            'code' => 'petty_cash',
+            'url' => '/fund_request/petty_cash',
+            'number' => 'petty_cash_number',
+            'label' => 'Petty Cash',
+        ],
+
+        /*
+        | Top Up Petty Cash, sejak 9 Des 2026. Tanpa email, sama seperti Other Payment
+        | dan Petty Cash.
+        */
+        PettyCashTopup::class => [
+            'code' => 'petty_cash_topup',
+            'url' => '/fund_request/petty_cash_topup',
+            'number' => 'topup_number',
+            'label' => 'Top Up Petty Cash',
         ],
     ];
 

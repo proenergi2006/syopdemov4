@@ -137,7 +137,7 @@
     "days": "{count} hari",
     "status": {
         "DRAFT": "Draft",
-        "IN PROGRESS": "Menunggu Persetujuan",
+        "IN PROGRESS": "Proses Approval",
         "APPROVED": "Disetujui",
         "REJECTED": "Ditolak",
         "CANCELLED": "Dibatalkan",

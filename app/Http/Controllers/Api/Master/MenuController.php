@@ -1282,6 +1282,66 @@ class MenuController extends Controller
                 'menu_paths' => ['/fund_request/claim'],
             ],
 
+            /*
+            | Petty Cash.
+            |
+            | menu_paths, bukan menu_keywords: judulnya "Petty Cash" dan di
+            | sebelahnya ada "Top Up Petty Cash" yang memuat kata yang sama
+            | persis. Dicocokkan sebagai potongan kata, angka petty cash akan
+            | ikut menempel pada menu top up yang antreannya lain sama sekali.
+            */
+            'petty_cash' => [
+                'document_table' => 'petty_cashes',
+                'approval_table' => 'petty_cash_approvals',
+
+                'document_primary_key' => 'id',
+                'approval_foreign_key' => 'petty_cash_id',
+
+                'document_status_column' => 'status',
+                'document_in_progress_status' => 'IN PROGRESS',
+
+                'approval_status_column' => 'status',
+                'waiting_status' => 'WAITING',
+
+                'step_order_column' => 'step_order',
+                'approver_type_column' => 'approver_type',
+                'approver_id_column' => 'approver_id',
+
+                'menu_paths' => ['/fund_request/petty_cash'],
+            ],
+
+            /*
+            | Top Up Petty Cash.
+            |
+            | Modul ini punya alur approval sendiri sejak awal, tetapi tidak
+            | pernah terdaftar di sini -- jadi dokumennya bisa menggantung di
+            | meja seseorang tanpa satu angka pun di sidebar yang memberitahu.
+            | Satu-satunya cara menemukannya adalah membuka halamannya.
+            |
+            | Jalurnya persis, bukan kata kunci: 'petty_cash' adalah awalan
+            | dari 'petty_cash_topup', jadi pencocokan potongan kata akan
+            | membuat kedua menu saling mencuri hitungan.
+            */
+            'petty_cash_topup' => [
+                'document_table' => 'petty_cash_topups',
+                'approval_table' => 'petty_cash_topup_approvals',
+
+                'document_primary_key' => 'id',
+                'approval_foreign_key' => 'petty_cash_topup_id',
+
+                'document_status_column' => 'status',
+                'document_in_progress_status' => 'IN PROGRESS',
+
+                'approval_status_column' => 'status',
+                'waiting_status' => 'WAITING',
+
+                'step_order_column' => 'step_order',
+                'approver_type_column' => 'approver_type',
+                'approver_id_column' => 'approver_id',
+
+                'menu_paths' => ['/fund_request/petty_cash_topup'],
+            ],
+
             'business_trip' => [
                 'document_table' => 'business_trips',
                 'approval_table' => 'business_trip_approvals',
@@ -1303,22 +1363,22 @@ class MenuController extends Controller
             ],
 
             /*
-            | Bank Disbursement Voucher.
+            | Other Payment.
             |
             | Memakai menu_paths dengan alasan yang sama seperti keluarga
-            | Pengajuan Dana: jalurnya '/cash_bank/bdv' sedangkan judulnya
-            | cuma 'BDV' -- tiga huruf yang terlalu pendek untuk dicocokkan
-            | sebagai potongan kata tanpa menyerempet menu lain.
+            | Pengajuan Dana: jalurnya '/cash_bank/other_payment' sedangkan
+            | judulnya 'Other Payment' -- kata "Payment" terlalu umum untuk
+            | dicocokkan sebagai potongan kata tanpa menyerempet menu lain.
             |
             | Angkanya naik ke menu induk Cash & Bank dengan sendirinya:
             | injectNavigationBadges menjumlahkan badge anak ke induknya.
             */
-            'bdv' => [
-                'document_table' => 'bank_disbursement_vouchers',
-                'approval_table' => 'bdv_approvals',
+            'other_payment' => [
+                'document_table' => 'other_payments',
+                'approval_table' => 'other_payment_approvals',
 
                 'document_primary_key' => 'id',
-                'approval_foreign_key' => 'bdv_id',
+                'approval_foreign_key' => 'other_payment_id',
 
                 'document_status_column' => 'status',
                 'document_in_progress_status' => 'IN PROGRESS',
@@ -1330,7 +1390,39 @@ class MenuController extends Controller
                 'approver_type_column' => 'approver_type',
                 'approver_id_column' => 'approver_id',
 
-                'menu_paths' => ['/cash_bank/bdv'],
+                'menu_paths' => ['/cash_bank/other_payment'],
+            ],
+
+            /*
+            | Journal Voucher.
+            |
+            | DIDAFTARKAN SEBELUM ALUR APPROVALNYA ADA, dan itu disengaja.
+            |
+            | Modulnya belum punya submit/approve, jadi untuk sekarang
+            | hitungannya selalu nol -- tidak akan pernah ada baris WAITING.
+            | Didaftarkan sejak sekarang supaya angkanya langsung muncul
+            | begitu alurnya menyusul, bukan menunggu seseorang ingat bahwa
+            | berkas ini juga perlu disentuh. Top Up Petty Cash sempat
+            | menggantung justru karena terlewat di sini.
+            */
+            'journal_voucher' => [
+                'document_table' => 'journal_vouchers',
+                'approval_table' => 'journal_voucher_approvals',
+
+                'document_primary_key' => 'id',
+                'approval_foreign_key' => 'journal_voucher_id',
+
+                'document_status_column' => 'status',
+                'document_in_progress_status' => 'IN PROGRESS',
+
+                'approval_status_column' => 'status',
+                'waiting_status' => 'WAITING',
+
+                'step_order_column' => 'step_order',
+                'approver_type_column' => 'approver_type',
+                'approver_id_column' => 'approver_id',
+
+                'menu_paths' => ['/general_ledger/journal_voucher'],
             ],
 
             'inventory_po' => [
@@ -1494,6 +1586,48 @@ class MenuController extends Controller
                 ],
             ],
 
+            /*
+            | Petty Cash: APPROVED berarti uangnya siap diambil pemohonnya.
+            |
+            | own_only, dan itu bukan sekadar penyempitan cakupan: menerima
+            | uang petty cash TIDAK punya izin tersendiri -- yang boleh
+            | hanyalah PEMOHON CLAIM-NYA, karena itu uangnya sendiri. Angka
+            | ini harus mengikuti aturan yang sama, atau ia akan menghitung
+            | dokumen yang tombolnya tidak akan pernah muncul bagi yang
+            | melihat angkanya.
+            |
+            | own_columns menyebut DUA kolom, bukan submitted_by.
+            |
+            | Yang boleh menekan "Terima Uang" ada dua: pemohon claim-nya
+            | (claim_requester_id) dan pembuat formulirnya (created_by) yang
+            | mewakilkannya saat pemohon tidak masuk. Angka ini harus menyebut
+            | keduanya, atau ia akan muncul di sidebar orang yang tidak punya
+            | tombolnya -- atau, lebih buruk, tidak muncul di sidebar orang
+            | yang punya. Lihat PettyCashController::bolehTerimaUang().
+            |
+            | Izin yang disebut petty_cash.view: satu-satunya yang menjawab
+            | "modul ini ada baginya". Tanpa penjaga itu, angka akan muncul di
+            | menu yang tidak dimiliki orangnya.
+            */
+            'petty_cash' => [
+                'table' => 'petty_cashes',
+                'view_permission' => 'petty_cash.view',
+                'created_by_column' => 'created_by',
+                'department_column' => 'department_id',
+                'branch_column' => 'branch',
+                'approval_table' => 'petty_cash_approvals',
+                'approval_foreign_key' => 'petty_cash_id',
+
+                'queues' => [
+                    [
+                        'permission' => 'petty_cash.view',
+                        'status' => 'APPROVED',
+                        'own_only' => true,
+                        'own_columns' => ['claim_requester_id', 'created_by'],
+                    ],
+                ],
+            ],
+
             'claim' => [
                 'table' => 'claims',
                 'view_permission' => 'claim.view',
@@ -1606,23 +1740,46 @@ class MenuController extends Controller
         | cakupan lihat menjawab "boleh melihat apa", antrean ini menjawab
         | "siapa yang bisa mengerjakannya", dan yang kedua jauh lebih sempit.
         */
-        if (!empty($antrean['own_only']) && Schema::hasColumn($tabel, 'submitted_by')) {
-            $query->where(function ($q) use ($tabel, $user): void {
-                $q->where("{$tabel}.submitted_by", $user->id);
+        if (!empty($antrean['own_only'])) {
+            /*
+            | Kolom pemiliknya, bila antreannya menyebut yang lain.
+            |
+            | Ada modul yang pemilik PEKERJAANNYA bukan pengaju dokumennya,
+            | dan bisa lebih dari satu orang: di Petty Cash, tombol "Terima
+            | Uang" dipegang pemohon claim-nya DAN pembuat formulirnya yang
+            | boleh mewakilkannya. Antrean seperti itu menyebut kolom-kolomnya
+            | sendiri; cukup salah satunya cocok. Yang tidak menyebut tetap
+            | memakai submitted_by seperti dulu.
+            */
+            $kolomPemilik = collect((array) ($antrean['own_columns'] ?? []))
+                ->map(fn ($kolom): string => (string) $kolom)
+                ->filter(fn (string $kolom): bool => $kolom !== '' && Schema::hasColumn($tabel, $kolom))
+                ->values();
 
-                /*
-                | created_by hanya dipakai bila dokumennya tidak punya
-                | submitted_by -- sama seperti definisi pemohon di modulnya.
-                | Tanpa whereNull, dokumen yang disiapkan admin lalu diajukan
-                | orang lain akan terhitung pada keduanya.
-                */
-                if (Schema::hasColumn($tabel, 'created_by')) {
-                    $q->orWhere(function ($sub) use ($tabel, $user): void {
-                        $sub->whereNull("{$tabel}.submitted_by")
-                            ->where("{$tabel}.created_by", $user->id);
-                    });
-                }
-            });
+            if ($kolomPemilik->isNotEmpty()) {
+                $query->where(function ($q) use ($tabel, $user, $kolomPemilik): void {
+                    foreach ($kolomPemilik as $kolom) {
+                        $q->orWhere("{$tabel}.{$kolom}", $user->id);
+                    }
+                });
+            } elseif (Schema::hasColumn($tabel, 'submitted_by')) {
+                $query->where(function ($q) use ($tabel, $user): void {
+                    $q->where("{$tabel}.submitted_by", $user->id);
+
+                    /*
+                    | created_by hanya dipakai bila dokumennya tidak punya
+                    | submitted_by -- sama seperti definisi pemohon di
+                    | modulnya. Tanpa whereNull, dokumen yang disiapkan admin
+                    | lalu diajukan orang lain akan terhitung pada keduanya.
+                    */
+                    if (Schema::hasColumn($tabel, 'created_by')) {
+                        $q->orWhere(function ($sub) use ($tabel, $user): void {
+                            $sub->whereNull("{$tabel}.submitted_by")
+                                ->where("{$tabel}.created_by", $user->id);
+                        });
+                    }
+                });
+            }
         }
 
         $this->applyBadgeVisibilityScope($query, $user, $config);

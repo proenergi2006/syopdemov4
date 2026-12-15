@@ -301,5 +301,13 @@
         "totalSudahPo": "Total Already PO",
         "totalOutstanding": "Total Outstanding",
         "closeButton": "Close"
+    },
+    "status": {
+        "DRAFT": "Draft",
+        "IN PROGRESS": "In Progress",
+        "NEED REVISION": "Needs Revision",
+        "APPROVED": "Approved",
+        "REJECTED": "Rejected",
+        "CANCELLED": "Cancelled"
     }
 }

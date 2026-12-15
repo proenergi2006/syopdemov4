@@ -220,10 +220,10 @@ const getStatusLabel = (val: unknown) => {
           cols="12"
           md="3"
         >
-          <VTextField
+          <AppDateTimePicker
             label="Tanggal Awal"
-            type="date"
             density="comfortable"
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
 
@@ -231,10 +231,10 @@ const getStatusLabel = (val: unknown) => {
           cols="12"
           md="3"
         >
-          <VTextField
+          <AppDateTimePicker
             label="Tanggal Akhir"
-            type="date"
             density="comfortable"
+            :config="{ dateFormat: 'Y-m-d', position: 'below' }"
           />
         </VCol>
       </VRow>

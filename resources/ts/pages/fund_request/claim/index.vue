@@ -17,6 +17,9 @@ import DecisionDialog from '@/components/approval/DecisionDialog.vue'
 import { formatAuditDateTime, formatDate, formatNumberWithoutRp } from '@/utils/textFormatter'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
 import { usePolling } from '@core/composable/usePolling'
+import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useRefreshStamp } from '@core/composable/useRefreshStamp'
+import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { useNavigationStore } from '@/stores/navigation'
 import { usePermissionStore } from '@/stores/permission'
 import RevisionHistory from '@/components/fund_request/RevisionHistory.vue'
@@ -61,6 +64,19 @@ interface ClaimRow {
 
   can_submit?: boolean
   can_approve?: boolean
+
+  /*
+  | Nominalnya tidak lebih dari ambang kas kecil cabangnya, jadi jalurnya
+  | petty cash -- bukan penggantian langsung dari Finance.
+  */
+  petty_cash_only?: boolean
+
+  /*
+  | Boleh menerima berkas DOKUMEN INI. Dihitung server, bukan sekadar
+  | "punya izin claim.receive": claim di bawah ambang hanya boleh diterima
+  | pemegang kas kecil cabangnya.
+  */
+  can_receive?: boolean
   revision_count?: number
   approval_label?: string | null
 
@@ -101,6 +117,16 @@ const isCheckingPermission = ref(true)
 
 const loading = ref(false)
 const loadError = ref(false)
+
+/* Jam penyegaran terakhir. Keterangannya di useRefreshStamp. */
+const {
+  disegarkanPada,
+  gagalBeruntun,
+  jamSegar,
+  tandaiBerhasil,
+  tandaiGagal,
+} = useRefreshStamp()
+
 const rows = ref<ClaimRow[]>([])
 
 const searchQuery = ref('')
@@ -457,6 +483,26 @@ const bulkLoading = ref(false)
 const needsReceipt = (row: ClaimRow): boolean =>
   isStatus(row, 'APPROVED')
 
+/*
+| Boleh menerima berkas BARIS INI.
+|
+| Izin claim.receive saja tidak cukup. Claim yang nominalnya di bawah ambang
+| kas kecil cabangnya harus lewat petty cash, dan hanya pemegang kas kecil
+| cabang itu yang boleh menerimanya -- servernya memang sudah menolak, tapi
+| penolakan itu tiba sesudah tombolnya ditekan, dan yang ditekan Finance
+| dengan niat baik lalu terbaca sebagai sistem yang rusak.
+|
+| Nilainya datang dari server per baris. Tanda tanya di belakangnya untuk
+| respons lama yang belum membawanya: tanpa itu seluruh tombol Terima akan
+| hilang begitu ada satu halaman yang di-cache.
+*/
+const bolehTerimaBaris = (row: ClaimRow): boolean =>
+  row.can_receive ?? canReceive.value
+
+/* Tertahan justru KARENA jalurnya petty cash -- bukan karena kurang izin. */
+const terkunciPettyCash = (row: ClaimRow): boolean =>
+  row.petty_cash_only === true && row.can_receive === false
+
 const canPayRow = (row: ClaimRow): boolean =>
   canPay.value && isStatus(row, 'RECEIVED')
 
@@ -760,10 +806,13 @@ const buildFilterParams = (): Record<string, unknown> => ({
 */
 let nomorPermintaanDaftar = 0
 
-const fetchClaims = async (): Promise<void> => {
+const fetchClaims = async (opsi: OpsiMuat = {}): Promise<void> => {
+  const diam = opsi.diam === true
   const nomorPermintaan = ++nomorPermintaanDaftar
 
-  loading.value = true
+  if (!diam)
+    loading.value = true
+
   loadError.value = false
 
   try {
@@ -798,20 +847,34 @@ const fetchClaims = async (): Promise<void> => {
 
     totalData.value = Number(payload?.meta?.total || 0)
     totalPage.value = Number(payload?.meta?.last_page || 1)
+
+    /* Jawaban server sudah masuk -- barulah jamnya boleh maju. */
+    tandaiBerhasil()
   }
   catch (error: unknown) {
     /* Kegagalan dari permintaan basi juga tidak boleh mengubah layar. */
     if (nomorPermintaan !== nomorPermintaanDaftar)
       return
     loadError.value = true
-    rows.value = []
-    totalData.value = 0
-    totalPage.value = 1
 
-    showErrorToast({
-      title: t('common.alert.error'),
-      text: getApiErrorMessage(error, t('claim.list.toast.loadFailed')),
-    })
+    /*
+    | Penyegaran senyap TIDAK mengosongkan tabel: ia akan menghapus data yang
+    | masih benar dan masih terbaca, tanpa ada yang menyentuh apa pun. Yang basi
+    | lebih berguna daripada yang lenyap, dan basinya sudah ditandai jam
+    | penyegaran di kepala tabel.
+    */
+    if (!diam) {
+      rows.value = []
+      totalData.value = 0
+      totalPage.value = 1
+    }
+
+    if (tandaiGagal(diam)) {
+      showErrorToast({
+        title: t('common.alert.error'),
+        text: getApiErrorMessage(error, t('claim.list.toast.loadFailed')),
+      })
+    }
   }
   finally {
     /*
@@ -819,13 +882,38 @@ const fetchClaims = async (): Promise<void> => {
     | Bila tidak, jawaban basi akan memadamkannya padahal permintaan yang
     | lebih baru masih berjalan.
     */
-    if (nomorPermintaan === nomorPermintaanDaftar)
+    if (nomorPermintaan === nomorPermintaanDaftar && !diam)
       loading.value = false
   }
 }
 
-usePolling(fetchClaims, {
-  interval: 30000,
+/*
+| Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
+|
+| Begitu ada kabar baru untuk modul ini, daftarnya ikut disegarkan -- senyap,
+| dalam hitungan detik, tanpa halaman ini ikut bertanya ke server sesering
+| loncengnya. Kode modulnya yang diminta, bukan nama event-nya; lihat
+| useNotificationRefresh untuk alasannya.
+*/
+const bolehSegarkanDaftar = (): boolean =>
+  !bulkLoading.value && selectedIds.value.length === 0
+
+useNotificationRefresh(
+  'claim',
+  () => fetchClaims({ diam: true }),
+  bolehSegarkanDaftar,
+)
+
+/*
+| Jaring pengaman: 2 menit, bukan 30 detik.
+|
+| Tidak setiap perubahan mengirimi orang ini notifikasi, dan lonceng hanya
+| menembak saat jumlah yang BELUM DIBACA naik -- kabar yang sudah terbaca
+| duluan tidak menembakkan apa pun. Polling menutup celah itu; ia tidak perlu
+| cepat karena bukan dia lagi jalur utamanya.
+*/
+usePolling(() => fetchClaims({ diam: true }), {
+  interval: 120000,
 
   /*
   | Penyegaran otomatis ditahan pada dua keadaan, dan keduanya adalah saat
@@ -838,7 +926,7 @@ usePolling(fetchClaims, {
   |
   | Jadwalnya tidak berhenti; giliran yang ditahan hanya dilewati.
   */
-  canPoll: () => !bulkLoading.value && selectedIds.value.length === 0,
+  canPoll: bolehSegarkanDaftar,
 })
 
 /**
@@ -1023,7 +1111,7 @@ const submitClaim = async (row: ClaimRow): Promise<void> => {
       text: response.data?.message || t('claim.list.toast.submitSuccessFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1124,7 +1212,7 @@ const approveClaim = async (catatan: string | null): Promise<void> => {
       text: response.data?.message || t('claim.list.approve.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1277,7 +1365,7 @@ const returnForRevision = async (alasan: string | null): Promise<void> => {
       text: response.data?.message || t('common.revision.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
   }
   catch (error: unknown) {
     closeAlert()
@@ -1341,7 +1429,7 @@ const rejectClaim = async (catatan: string | null): Promise<void> => {
       text: response.data?.message || t('claim.list.reject.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
     await navigationStore.refreshBadges()
   }
   catch (error: unknown) {
@@ -1406,7 +1494,7 @@ const canBulkSelect = computed<boolean>(() => canReceive.value || canPay.value)
 
 /** Tindakan massal yang dibutuhkan satu baris, bila ada. */
 const rowBulkAction = (row: ClaimRow): 'RECEIVE' | 'PAY' | null => {
-  if (canReceive.value && needsReceipt(row))
+  if (bolehTerimaBaris(row) && needsReceipt(row))
     return 'RECEIVE'
 
   if (canPayRow(row))
@@ -1553,7 +1641,7 @@ const runBulkAction = async (): Promise<void> => {
 
     clearSelection()
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -1716,7 +1804,7 @@ const submitRevise = async (): Promise<void> => {
       text: response.data?.message || t('claim.list.receive.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -1790,7 +1878,7 @@ const submitUnreceive = async (): Promise<void> => {
       text: response.data?.message || t('claim.list.unreceive.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -1857,7 +1945,7 @@ const openReceive = async (row: ClaimRow): Promise<void> => {
       text: response.data?.message || t('claim.list.receive.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -1984,7 +2072,7 @@ const openPay = async (row: ClaimRow): Promise<void> => {
       text: response.data?.message || t('claim.list.pay.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2047,7 +2135,7 @@ const cancelClaim = async (): Promise<void> => {
       text: response.data?.message || t('claim.list.cancel.successFallback'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2316,7 +2404,7 @@ const openDelete = async (row: ClaimRow): Promise<void> => {
       text: response.data?.message || t('claim.list.toast.deleteSuccess'),
     })
 
-    await fetchClaims()
+    await fetchClaims({ diam: true })
 
     /* Angka di sidebar ikut turun -- angka basi merusak kepercayaan pada semuanya. */
     await navigationStore.refreshBadges()
@@ -2761,6 +2849,13 @@ onMounted(async () => {
 
         <VSpacer />
 
+        <!-- Pasangan wajib dari penyegaran senyap; lihat useRefreshStamp. -->
+        <ListRefreshStamp
+          :at="disegarkanPada"
+          :time="jamSegar"
+          :failures="gagalBeruntun"
+        />
+
         <VBtn
           v-if="loadError"
           color="secondary"
@@ -2832,7 +2927,7 @@ onMounted(async () => {
             :key="row.id"
             :class="{
               'cl-row-need-approval': canApproveRow(row),
-              'cl-row-need-receipt': needsReceipt(row),
+              'cl-row-need-receipt': needsReceipt(row) && bolehTerimaBaris(row),
               'cl-row-need-payment': needsPayment(row),
             }"
           >
@@ -2900,6 +2995,26 @@ onMounted(async () => {
                       />
 
                       {{ t('claim.list.menu.notPaidBadge') }}
+                    </VChip>
+
+                    <!--
+                      Alasan baris ini tidak punya tombol Terima dan tidak
+                      bisa dicentang. Tanpa penanda ini, yang terlihat Finance
+                      hanyalah dokumen yang diam tanpa sebab.
+                    -->
+                    <VChip
+                      v-if="needsReceipt(row) && terkunciPettyCash(row)"
+                      size="x-small"
+                      color="secondary"
+                      variant="tonal"
+                    >
+                      <VIcon
+                        icon="tabler-wallet"
+                        size="14"
+                        start
+                      />
+
+                      {{ t('claim.list.menu.pettyCashOnlyBadge') }}
                     </VChip>
                   </div>
                 </template>
@@ -3034,7 +3149,7 @@ onMounted(async () => {
                   -->
                   <!-- Menerima berkasnya: tahap sebelum uangnya diproses. -->
                   <VListItem
-                    v-if="isStatus(row, 'APPROVED') && canReceive"
+                    v-if="needsReceipt(row) && bolehTerimaBaris(row)"
                     href="javascript:void(0)"
                     @click="openReceive(row)"
                   >

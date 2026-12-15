@@ -12,18 +12,40 @@ use Illuminate\Support\Facades\DB;
 |--------------------------------------------------------------------------
 | Penomoran Petty Cash dan Top Up
 |--------------------------------------------------------------------------
-| Format : {PTC|PTCT}/{cabang}/{department}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
-| Contoh : PTC/SLW/FIN/26/XI/004
+| Petty Cash : PC/{cabang}/{department}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
+|              contoh PC/SLW/GA/26/XI/004
 |
-| Aturannya sama persis dengan CLM dan FPU, termasuk:
+| Top Up     : TUPC/{cabang}/{tahun 2 angka}/{bulan romawi}/{urut 3 digit}
+|              contoh TUPC/SLW/26/XI/004
+|
+| KEDUANYA TIDAK SESUSUN, DAN ITU DISENGAJA.
+|
+| Petty cash menyebut department karena claim di dalam satu formulir wajib
+| sedepartment: department itu benar-benar berbeda dari dokumen ke dokumen,
+| jadi ia keterangan.
+|
+| Top up tidak. Satu cabang hanya punya satu plafon kas kecil, dan plafon
+| itu selalu dipegang Finance -- department-nya tidak pernah jadi pilihan
+| siapa pun dan tidak pernah berubah. Segmen yang selalu berbunyi sama tidak
+| membedakan apa pun; ia hanya memanjangkan nomor yang harus diketik ulang
+| orang di buku dan email. Yang membedakan top up satu dari yang lain adalah
+| CABANGNYA.
+|
+| Kolom department_id tetap diisi -- ia faktual, datang dari plafonnya, dan
+| dibaca pencocokan matriks approval. Yang dicabut hanya penyebutannya di
+| nomor dan di layar.
+|
+| Aturan lainnya sama persis dengan CLM dan FPU:
 |
 |   - nomor sementara selama DRAFT, supaya deret nomor resmi tidak terpakai
 |     oleh draft yang batal diajukan;
-|   - deret berjalan per kombinasi cabang + department, direset tiap tahun;
+|   - deret direset tiap tahun, dan berjalan per kombinasi yang IKUT TAMPIL
+|     di nomornya -- cabang saja untuk petty cash, cabang+department untuk
+|     top up. Keduanya harus sejalan: deret yang lebih halus daripada
+|     nomornya menghasilkan nomor kembar;
 |   - dokumen terhapus tetap dihitung, supaya nomornya tidak dipakai ulang.
 |
-| Satu kelas untuk dua dokumen, sejalan dengan generator approval-nya: yang
-| membedakan keduanya hanya penanda di depan dan tabelnya.
+| Satu kelas untuk dua dokumen, sejalan dengan generator approval-nya.
 |--------------------------------------------------------------------------
 */
 class PettyCashNumberService
@@ -44,26 +66,48 @@ class PettyCashNumberService
     ];
 
     /**
-     * @return array{prefix: string, draft: string, kunci: string, kelas: class-string<Model>, kolom: string}
+     * @return array{prefix: string, draft: string, kunci: string, kelas: class-string<Model>, kolom: string, pakai_department: bool}
      */
     private function config(string $jenis): array
     {
         if ($jenis === PettyCashTopup::class) {
             return [
-                'prefix' => 'PTCT',
-                'draft' => 'PTCTOPUP',
+                'prefix' => 'TUPC',
+                'draft' => 'TUPC',
                 'kunci' => 'petty_cash_topup',
                 'kelas' => PettyCashTopup::class,
                 'kolom' => 'topup_number',
+
+                /*
+                | MATI untuk top up. Lihat keterangan di kepala berkas.
+                |
+                | Satu penanda ini dibaca DUA tempat -- susunan nomornya dan
+                | kunci deretnya -- dan memang harus satu untuk keduanya:
+                | deret yang lebih halus daripada nomornya menghasilkan nomor
+                | kembar. Mematikannya di sini membuat deret top up berjalan
+                | per CABANG, sejalan dengan nomornya yang kini juga hanya
+                | menyebut cabang.
+                */
+                'pakai_department' => false,
             ];
         }
 
         return [
-            'prefix' => 'PTC',
-            'draft' => 'PTCASH',
+            'prefix' => 'PC',
+            'draft' => 'PC',
             'kunci' => 'petty_cash',
             'kelas' => PettyCash::class,
             'kolom' => 'petty_cash_number',
+
+            /*
+            | Penanda ini dibaca di DUA tempat -- susunan nomornya dan kunci
+            | deretnya -- dan memang harus satu penanda untuk keduanya. Dua
+            | penanda terpisah adalah dua tempat yang bisa menjauh diam-diam,
+            | dan akibatnya nomor kembar.
+            |
+            | Menyala sejak claim di dalam satu formulir wajib sedepartment.
+            */
+            'pakai_department' => true,
         ];
     }
 
@@ -116,43 +160,51 @@ class PettyCashNumberService
         /** @var class-string<Model> $kelas */
         $kelas = $cfg['kelas'];
 
+        $pakaiDepartment = $cfg['pakai_department'];
+
         $kodeCabang = $this->resolveBranchCode($document->branch);
-        $kodeDepartment = $this->resolveDepartmentCode($document->department_id);
 
         $sekarang = now();
         $tahun = (int) $sekarang->format('Y');
 
         /*
-        | Deretnya terpisah per cabang dan department, jadi kuncinya pun
-        | terpisah -- cabang lain tidak perlu ikut menunggu.
+        | Kuncian dan deretnya SEPERSIS susunan nomornya.
+        |
+        | Mengunci lebih halus daripada nomornya -- misalnya per department
+        | pada nomor yang tidak memuat department -- berarti dua pengajuan di
+        | department berbeda berjalan bersamaan, sama-sama menghitung deret
+        | cabang yang sama, dan sama-sama memperoleh angka yang sama.
         */
-        DocumentNumberLock::acquire(
-            $cfg['kunci'],
-            'final',
+        $komponenKunci = array_values(array_filter([
             (string) $document->branch,
-            (string) $document->department_id,
+            $pakaiDepartment ? (string) $document->department_id : null,
             (string) $tahun,
-        );
+        ]));
+
+        DocumentNumberLock::acquire($cfg['kunci'], 'final', ...$komponenKunci);
 
         $terpakai = $kelas::withTrashed()
             ->where('branch', $document->branch)
-            ->where('department_id', $document->department_id)
+            ->when(
+                $pakaiDepartment,
+                fn ($query) => $query->where('department_id', $document->department_id),
+            )
             ->whereYear('created_at', $tahun)
             ->where($cfg['kolom'], 'NOT LIKE', 'DRAFT/%')
             ->count();
 
         $urut = $terpakai + 1;
 
+        $segmen = array_values(array_filter([
+            $cfg['prefix'],
+            $kodeCabang,
+            $pakaiDepartment ? $this->resolveDepartmentCode($document->department_id) : null,
+            $sekarang->format('y'),
+            self::ROMAN_MONTHS[(int) $sekarang->format('n')],
+        ]));
+
         do {
-            $nomor = sprintf(
-                '%s/%s/%s/%s/%s/%03d',
-                $cfg['prefix'],
-                $kodeCabang,
-                $kodeDepartment,
-                $sekarang->format('y'),
-                self::ROMAN_MONTHS[(int) $sekarang->format('n')],
-                $urut,
-            );
+            $nomor = implode('/', $segmen) . sprintf('/%03d', $urut);
 
             $ada = $kelas::withTrashed()
                 ->where($cfg['kolom'], $nomor)

@@ -900,20 +900,20 @@ onBeforeUnmount(() => {
 
           <template v-if="isCustomPeriod">
             <VCol cols="12" sm="6" lg="3">
-              <VTextField
+              <AppDateTimePicker
                 v-model="startDate"
-                type="date"
                 label="Tanggal Awal"
                 density="comfortable"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
 
             <VCol cols="12" sm="6" lg="3">
-              <VTextField
+              <AppDateTimePicker
                 v-model="endDate"
-                type="date"
                 label="Tanggal Akhir"
                 density="comfortable"
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
               />
             </VCol>
           </template>

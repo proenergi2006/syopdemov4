@@ -9,6 +9,7 @@ import authV2RegisterIllustrationDark from '@images/pages/auth-v2-register-illus
 import authV2RegisterIllustrationLight from '@images/pages/auth-v2-register-illustration-light.png'
 import tree2 from '@images/pages/tree-2.png'
 
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 import { useAppAbility } from '@/plugins/casl/useAppAbility'
 import AuthProvider from '@/views/pages/authentication/AuthProvider.vue'
 import axios from '@axios'
@@ -37,6 +38,8 @@ const errors = ref<Record<string, string | undefined>>({
 })
 
 const register = () => {
+  showLoadingAlert()
+
   axios.post<RegisterResponse>('/auth/register', {
     username: username.value,
     email: email.value,
@@ -61,6 +64,9 @@ const register = () => {
 
       errors.value = formErrors
       console.error(e.response.data)
+    })
+    .finally(() => {
+      closeAlert()
     })
 }
 

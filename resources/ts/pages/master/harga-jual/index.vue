@@ -2,6 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import axios from '@axios'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 interface HargaJual {
   id: number
@@ -240,6 +241,8 @@ const save = async () => {
   }
 
   try {
+    showLoadingAlert()
+
     if (isEdit.value) {
       await axios.put(`/master/harga-jual/${form.value.id}`, payload)
 
@@ -264,6 +267,8 @@ const save = async () => {
     notify(res?.data?.message || 'Gagal menyimpan data', 'error')
   }
   finally {
+    closeAlert()
+
     isSaving.value = false
     formLoading.value = false
   }
@@ -275,6 +280,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/harga-jual/${deleteTarget.value.id}`)
     notify(`Harga Jual - "${deleteTarget.value.harga_normal}" berhasil dihapus`, 'success')
     closeDelete()
@@ -287,6 +294,8 @@ const confirmDelete = async () => {
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   }
   finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }
@@ -537,11 +546,11 @@ const formatDate = (dateStr: string) => {
                 cols="12"
                 md="6"
               >
-                <VTextField
+                <AppDateTimePicker
                   v-model="form.periode_awal"
-                  type="date"
                   label="Periode Awal"
                   :error-messages="formErrors.periode_awal"
+                  :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                 />
               </VCol>
 
@@ -549,11 +558,11 @@ const formatDate = (dateStr: string) => {
                 cols="12"
                 md="6"
               >
-                <VTextField
+                <AppDateTimePicker
                   v-model="form.periode_akhir"
-                  type="date"
                   label="Periode Akhir"
                   :error-messages="formErrors.periode_akhir"
+                  :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                 />
               </VCol>
             </VRow>

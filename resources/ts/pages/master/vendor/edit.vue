@@ -1530,10 +1530,10 @@ onMounted(async () => {
                                     cols="12"
                                     md="6"
                                 >
-                                    <VTextField
+                                    <AppDateTimePicker
                                     v-model="form.sppkp_tanggal"
                                     label="Tanggal SPPKP"
-                                    type="date"
+                                    :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                                     />
                                 </VCol>
 

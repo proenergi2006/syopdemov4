@@ -4,7 +4,7 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import axios from '@axios'
 import { getApiErrorMessage } from '@/utils/apiHelper'
-import { showConfirmAlert, showErrorToast, showSuccessToast } from '@/utils/alert'
+import { closeAlert, showConfirmAlert, showErrorToast, showLoadingAlert, showSuccessToast } from '@/utils/alert'
 import { usePermissionStore } from '@/stores/permission'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
 
@@ -175,11 +175,18 @@ const retryFailed = async (uuid: string | null): Promise<void> => {
   acting.value = true
 
   try {
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
     const response = await axios.post(
       '/monitoring/queue-health/retry',
       { uuid },
       { headers: { Accept: 'application/json' } },
     )
+
+    closeAlert()
 
     showSuccessToast({
       title: t('common.alert.success'),
@@ -189,6 +196,8 @@ const retryFailed = async (uuid: string | null): Promise<void> => {
     await fetchSnapshot()
   }
   catch (error: unknown) {
+    closeAlert()
+
     showErrorToast({
       title: t('common.alert.error'),
       text: getApiErrorMessage(error, t('queueHealth.retry.failedFallback')),
@@ -212,10 +221,17 @@ const deleteFailed = async (uuid: string | null): Promise<void> => {
   acting.value = true
 
   try {
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
     const response = await axios.delete('/monitoring/queue-health/failed', {
       headers: { Accept: 'application/json' },
       data: { uuid },
     })
+
+    closeAlert()
 
     showSuccessToast({
       title: t('common.alert.success'),
@@ -225,6 +241,8 @@ const deleteFailed = async (uuid: string | null): Promise<void> => {
     await fetchSnapshot()
   }
   catch (error: unknown) {
+    closeAlert()
+
     showErrorToast({
       title: t('common.alert.error'),
       text: getApiErrorMessage(error, t('queueHealth.delete.failedFallback')),

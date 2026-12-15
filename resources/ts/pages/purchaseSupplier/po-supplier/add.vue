@@ -1018,12 +1018,12 @@ const isPriceChanged = computed(() => {
                   cols="12"
                   md="6"
                 >
-                  <VTextField
+                  <AppDateTimePicker
                     v-model="form.tanggal_inven"
                     label="Tanggal PO *"
-                    type="date"
                     variant="outlined"
                     :rules="[required('Tanggal PO')]"
+                    :config="{ dateFormat: 'Y-m-d', position: 'below' }"
                   />
                 </VCol>
                 <VCol

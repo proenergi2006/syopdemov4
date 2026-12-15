@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import axios from '@axios'
 import { computed, ref, watch, watchEffect } from 'vue'
+import { closeAlert, showLoadingAlert } from '@/utils/alert'
 
 type Area = {
   id: number
@@ -201,6 +202,8 @@ const save = async () => {
   formErrors.value = {}
 
   try {
+    showLoadingAlert()
+
     const fd = new FormData()
     fd.append('nama_area', form.value.nama_area)
     fd.append('wapu', String(form.value.wapu ? 1 : 0))
@@ -244,6 +247,8 @@ const save = async () => {
       notify(res?.data?.message || 'Gagal menyimpan data', 'error')
     }
   } finally {
+    closeAlert()
+
     formLoading.value = false
   }
 }
@@ -266,6 +271,8 @@ const confirmDelete = async () => {
 
   deleteLoading.value = true
   try {
+    showLoadingAlert()
+
     await axios.delete(`/master/area/${deleteTarget.value.id}`)
     notify(`Area "${deleteTarget.value.nama_area}" berhasil dihapus`, 'success')
     closeDelete()
@@ -275,6 +282,8 @@ const confirmDelete = async () => {
     console.error('[Area] DELETE ERROR:', res?.status, res?.data || e)
     notify(res?.data?.message || 'Gagal menghapus data', 'error')
   } finally {
+    closeAlert()
+
     deleteLoading.value = false
   }
 }

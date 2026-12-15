@@ -9,7 +9,7 @@ use App\Http\Controllers\Concerns\ProcessesBulkDocumentAction;
 use App\Http\Controllers\Concerns\SchedulesPayment;
 use App\Http\Controllers\Api\BusinessTripController;
 use App\Http\Controllers\Controller;
-use App\Support\BdvDisbursementGuard;
+use App\Support\OtherPaymentDisbursementGuard;
 use App\Support\DocumentActionScope;
 use App\Support\LineAttachment;
 use App\Support\UserHomeAccess;
@@ -30,6 +30,7 @@ use App\Services\FundRequest\Claim\ClaimApprovalService;
 use App\Services\FundRequest\Claim\ClaimMailService;
 use App\Services\FundRequest\Claim\ClaimNotificationService;
 use App\Services\FundRequest\Claim\ClaimNumberService;
+use App\Models\PettyCashCeiling;
 use App\Services\FundRequest\PettyCash\PettyCashEligibilityService;
 use App\Services\FundRequest\RupiahWords;
 use App\Services\FundRequest\TransactionCategorySetService;
@@ -209,11 +210,38 @@ class ClaimController extends Controller
                 ->orderByDesc('claims.id')
                 ->paginate($perPage);
 
+            /*
+            |--------------------------------------------------------------------------
+            | Bahan penanda "wajib lewat kas kecil"
+            |--------------------------------------------------------------------------
+            | Claim yang nominalnya di bawah ambang cabangnya TIDAK boleh
+            | diterima dari layar ini oleh siapa pun -- aturannya sudah
+            | ditegakkan di pettyCashBlockingReceipt(), tapi selama ini baru
+            | berbicara SESUDAH tombolnya ditekan.
+            |
+            | Ambangnya dikumpulkan di sini, bukan di dalam perulangan baris:
+            | ceilingForBranch() menembak database setiap kali dipanggil, dan
+            | memanggilnya per baris berarti satu query tambahan untuk setiap
+            | claim yang tampil.
+            */
+            $ambangPerCabang = PettyCashCeiling::query()
+                ->where('is_active', true)
+                ->pluck('claim_threshold', 'branch_id')
+                ->mapWithKeys(
+                    fn ($ambang, $branchId): array => [
+                        (int) $branchId => (float) $ambang,
+                    ],
+                );
+
+            $canReceive = $user->hasPermission('claim.receive');
+
             $records->through(
                 function (Claim $claim) use (
                     $user,
                     $approvalService,
                     $canSubmit,
+                    $canReceive,
+                    $ambangPerCabang,
                 ): array {
                     $status = strtoupper(trim((string) $claim->status));
 
@@ -239,6 +267,26 @@ class ClaimController extends Controller
                         )
                         && ($isCreator || $isSameDepartment)
                     );
+
+                    /*
+                    | Claim ini wajib dibayar lewat petty cash: nominalnya
+                    | tidak lebih dari ambang kas kecil cabangnya. Cabang
+                    | tanpa plafon hidup tidak punya ambang, jadi claimnya
+                    | tetap lewat jalur Finance seperti biasa.
+                    */
+                    $wajibPettyCash = (
+                        $ambangPerCabang->has((int) $claim->branch)
+                        && (float) $claim->total_amount
+                            <= (float) $ambangPerCabang->get((int) $claim->branch)
+                    );
+
+                    /*
+                    | Boleh tidaknya BARIS INI diterima, bukan sekadar "punya
+                    | izin terima". Claim kecil tidak diterima siapa pun --
+                    | uangnya keluar dari kas kecil, bukan dari kas Finance,
+                    | dan Petty Cash mengambilnya langsung dari APPROVED.
+                    */
+                    $rowCanReceive = ($canReceive && !$wajibPettyCash);
 
                     $currentApproval = $claim->approvals->first(
                         fn(ClaimApproval $approval): bool =>
@@ -299,6 +347,12 @@ class ClaimController extends Controller
 
                         'can_submit' => $rowCanSubmit,
                         'can_approve' => $currentApproval !== null,
+
+                        /* Nominalnya di bawah ambang: jalurnya petty cash. */
+                        'petty_cash_only' => $wajibPettyCash,
+
+                        /* Penentu tombol "Terima", DIHITUNG PER BARIS. */
+                        'can_receive' => $rowCanReceive,
                         /*
                         | Penentu tombol "Batalkan", DIHITUNG PER BARIS.
                         |
@@ -1728,7 +1782,7 @@ class ClaimController extends Controller
             | Diperiksa sesudah status, supaya Finance yang menyentuh dokumen
             | yang memang belum waktunya tetap mendapat pesan yang tepat.
             */
-            $penahanPettyCash = $this->pettyCashBlockingReceipt($claim, $user);
+            $penahanPettyCash = $this->pettyCashBlockingReceipt($claim);
 
             if ($penahanPettyCash) {
                 DB::rollBack();
@@ -1990,7 +2044,7 @@ class ClaimController extends Controller
                     | centang semuanya, tekan sekali, dan tidak ada yang
                     | memeriksa nominalnya.
                     */
-                    $penahanPettyCash = $this->pettyCashBlockingReceipt($terkunci, $user);
+                    $penahanPettyCash = $this->pettyCashBlockingReceipt($terkunci);
 
                     if ($penahanPettyCash) {
                         throw new BulkDocumentActionException(
@@ -2129,10 +2183,10 @@ class ClaimController extends Controller
                     | ada di jalur satuan adalah penjaga yang bisa dilewati
                     | hanya dengan mencentang beberapa baris sekaligus.
                     */
-                    $penahanVoucher = BdvDisbursementGuard::blocking(
+                    $penahanVoucher = OtherPaymentDisbursementGuard::blocking(
                         'CLAIM',
                         (int) $terkunci->id,
-                        'claim_messages.pay.needs_bdv',
+                        'claim_messages.pay.needs_other_payment',
                     );
 
                     if ($penahanVoucher) {
@@ -2191,17 +2245,20 @@ class ClaimController extends Controller
     |
     | Akibatnya menyeluruh dan sengaja: pada cabang yang punya kas kecil,
     | claim di bawah ambangnya TIDAK LAGI bisa diterima maupun dibayar dari
-    | layar Claim oleh Finance. Yang mengerjakannya pemegang kas kecil cabang
-    | itu, lewat formulir Petty Cash. Daftar dan dashboard tidak berubah --
-    | Finance tetap melihat seluruhnya, hanya tidak mengerjakan yang kecil.
+    | layar Claim oleh siapa pun -- pemegang kas kecilnya sekalipun. Claim itu
+    | tidak punya meja penerimaan: Petty Cash mengambilnya langsung dari
+    | APPROVED, dan ia menjadi PAID saat formulirnya dicairkan. Daftar dan
+    | dashboard tidak berubah -- Finance tetap melihat seluruhnya, hanya tidak
+    | mengerjakan yang kecil.
     |--------------------------------------------------------------------------
     */
 
     /**
-     * Penahan penerimaan claim, bila claim ini wajib lewat kas kecil dan yang
-     * mengerjakannya bukan pemegangnya.
+     * Penahan penerimaan claim, bila claim ini wajib lewat kas kecil.
+     *
+     * Tidak memandang siapa pelakunya: claim kecil tidak diterima siapa pun.
      */
-    private function pettyCashBlockingReceipt(Claim $claim, $user): ?string
+    private function pettyCashBlockingReceipt(Claim $claim): ?string
     {
         $kelayakan = app(PettyCashEligibilityService::class);
 
@@ -2209,11 +2266,17 @@ class ClaimController extends Controller
             return null;
         }
 
-        if ($kelayakan->isHolderFor($user, (int) $claim->branch)) {
-            return null;
-        }
+        /*
+        | Tidak ada pengecualian, pemegang kas kecil sekalipun.
+        |
+        | Claim di bawah ambang tidak punya meja penerimaan sama sekali:
+        | Petty Cash mengambilnya langsung dari APPROVED. Menyisakan
+        | pengecualian untuk pemegang kas kecil berarti claim yang sama bisa
+        | masuk lewat dua pintu, dan pintu yang satu lagi hanya menambah satu
+        | status tanpa menambah satu catatan uang pun.
+        */
 
-        return __('claim_messages.petty_cash.receive_holder_only', [
+        return __('claim_messages.petty_cash.receive_via_petty_cash', [
             'amount' => angka((float) $claim->total_amount, 0),
             'branch' => $this->branchLabel($claim),
             'threshold' => angka((float) $kelayakan->thresholdForBranch((int) $claim->branch), 0),
@@ -2411,17 +2474,17 @@ class ClaimController extends Controller
             | VOUCHERNYA HARUS SUDAH TERBIT LEBIH DULU -- aturan yang sama
             | dengan pencairan FPU, dan sengaja dipasang di sini juga.
             |
-            | Claim sama-sama bisa diangkat BDV, jadi membiarkan pintu ini
+            | Claim sama-sama bisa diangkat Other Payment, jadi membiarkan pintu ini
             | terbuka berarti menyisakan persis lubang yang hendak ditutup:
             | dokumen yang sudah PAID keluar dari daftar yang layak diangkat,
             | sehingga vouchernya tidak akan pernah bisa dibuat.
             |
-            | Keterangan lengkapnya di BdvDisbursementGuard.
+            | Keterangan lengkapnya di OtherPaymentDisbursementGuard.
             */
-            $penahanVoucher = BdvDisbursementGuard::blocking(
+            $penahanVoucher = OtherPaymentDisbursementGuard::blocking(
                 'CLAIM',
                 (int) $claim->id,
-                'claim_messages.pay.needs_bdv',
+                'claim_messages.pay.needs_other_payment',
             );
 
             if ($penahanVoucher) {
@@ -3372,6 +3435,26 @@ class ClaimController extends Controller
                 $scopeQuery->whereRaw('1 = 0');
             });
 
+            /*
+            | DOKUMEN BUATAN SENDIRI SELALU TERLIHAT.
+            |
+            | Cakupan membatasi data ORANG LAIN yang boleh dilihat. Ia tidak
+            | pernah dimaksudkan menyembunyikan dokumen yang dibuat akunnya
+            | sendiri -- dan dulu ia melakukannya: pemohon bercakupan
+            | OWN_CABANG yang membuat dokumen untuk cabang lain kehilangan
+            | dokumennya sendiri dari daftar begitu disimpan, tanpa cara
+            | menemukannya kembali.
+            |
+            | NONE sengaja tidak ikut: cakupan itu pernyataan "tidak ada
+            | akses" yang ditulis dengan sadar di Role Permission.
+            |
+            | Lihat AppSupportPettyCashVisibility::applyScopeOnly(), yang
+            | menjawab hal yang sama untuk Petty Cash dan Top Up.
+            */
+            if ($scope !== 'NONE' && $user->id) {
+                $visibilityQuery->orWhere('claims.created_by', $user->id);
+            }
+
             $visibilityQuery->orWhereHas(
                 'approvals',
                 function ($approvalQuery) use ($user, $userRoleIds) {
@@ -3507,6 +3590,36 @@ class ClaimController extends Controller
 
         if ($action === 'NOT_PAID') {
             $query->where('claims.status', Claim::STATUS_RECEIVED);
+        }
+
+        /*
+        | "Belum diterima" selama ini ditawarkan layar tapi tidak pernah
+        | dikerjakan di sini: nilainya sampai, lalu diabaikan, dan yang
+        | menyalakannya melihat daftar yang sama persis seperti sebelumnya.
+        |
+        | Claim kecil TIDAK dihitung belum diterima. Ia memang tidak akan
+        | pernah diterima siapa pun -- jalurnya Petty Cash. Memasukkannya
+        | membuat saringan ini memperlihatkan pekerjaan yang tak akan
+        | berkurang berapa lama pun ditunggu.
+        */
+        if ($action === 'NOT_RECEIVED') {
+            $query->where('claims.status', Claim::STATUS_APPROVED);
+
+            $plafonAktif = PettyCashCeiling::query()
+                ->where('is_active', true)
+                ->get(['branch_id', 'claim_threshold']);
+
+            foreach ($plafonAktif as $plafon) {
+                $query->whereNot(function ($dalam) use ($plafon): void {
+                    $dalam
+                        ->where('claims.branch', (string) $plafon->branch_id)
+                        ->where(
+                            'claims.total_amount',
+                            '<=',
+                            (float) $plafon->claim_threshold,
+                        );
+                });
+            }
         }
     }
 

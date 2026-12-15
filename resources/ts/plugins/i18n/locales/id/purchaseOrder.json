@@ -301,5 +301,13 @@
         "totalSudahPo": "Total Sudah PO",
         "totalOutstanding": "Total Outstanding",
         "closeButton": "Tutup"
+    },
+    "status": {
+        "DRAFT": "Draft",
+        "IN PROGRESS": "Proses Approval",
+        "NEED REVISION": "Butuh Revisi",
+        "APPROVED": "Disetujui",
+        "REJECTED": "Ditolak",
+        "CANCELLED": "Dibatalkan"
     }
 }

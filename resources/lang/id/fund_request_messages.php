@@ -120,8 +120,8 @@ return [
         'time_start' => 'Jam mulai',
         'time_end' => 'Jam selesai',
         'timezone' => 'Zona waktu',
-        /* BDV */
-        'bdv_number' => 'Nomor BDV',
+        /* Other Payment */
+        'other_payment_number' => 'Nomor Other Payment',
         'cash_bank_account_no' => 'Nomor akun kas/bank',
         'cash_bank_account_name' => 'Nama akun kas/bank',
         'check_number' => 'Nomor cek/giro',
@@ -133,7 +133,7 @@ return [
         'accurate_account_name' => 'Nama akun Accurate',
         'document_type' => 'Jenis dokumen',
         'source_number' => 'Nomor dokumen sumber',
-        'bdv_source_id' => 'Dokumen sumber baris ini',
+        'other_payment_source_id' => 'Dokumen sumber baris ini',
         'sort_order' => 'Urutan',
     ],
 
