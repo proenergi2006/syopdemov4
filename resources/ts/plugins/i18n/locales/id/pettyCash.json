@@ -39,7 +39,7 @@
     },
     "ledger": {
       "title": "Buku Mutasi Kas Kecil",
-      "subtitle": "Setiap pergerakan uang, satu baris. Inilah jawaban atas pertanyaan kenapa saldonya sekian.",
+      "subtitle": "Satu baris untuk setiap uang masuk dan keluar, jadi asal angka saldonya bisa ditelusuri.",
       "empty": "Belum ada mutasi.",
       "columns": {
         "date": "Waktu",
@@ -48,7 +48,7 @@
         "amount": "Nominal",
         "balance": "Saldo Sesudah",
         "notes": "Keterangan",
-        "by": "Oleh"
+        "by": "Dicatat oleh"
       },
       "types": {
         "OPENING": "Saldo awal",
@@ -56,7 +56,19 @@
         "REVERSAL": "Pembalikan",
         "TOPUP": "Pengisian kembali",
         "ADJUSTMENT": "Penyesuaian"
-      }
+      },
+      "export": {
+        "button": "Export Excel",
+        "confirmTitle": "Export buku mutasi?",
+        "confirmText": "Buku mutasi kas kecil {branch} akan diunduh sebagai berkas Excel, sesuai saringan yang sedang dipakai.",
+        "loading": "Menyiapkan berkas...",
+        "success": "Buku mutasi berhasil diunduh.",
+        "failed": "Export buku mutasi gagal diproses."
+      },
+      "allRows": "Semua",
+      "rowCount": "Mutasi tercatat",
+      "showing": "{from}-{to} dari {total}",
+      "emptyFiltered": "Tidak ada mutasi berjenis ini."
     },
     "adjust": {
       "title": "Penyesuaian Saldo",
@@ -156,7 +168,8 @@
     "menu": {
       "waitingMyApprovalBadge": "Menunggu approval Anda",
       "readyToReceiveBadge": "Uang siap diambil",
-      "print": "Cetak PDF"
+      "print": "Cetak PDF",
+      "waitingVoucherBadge": "Menunggu Finance"
     },
     "print": {
       "loading": "Menyiapkan cetakan Petty Cash...",
@@ -167,17 +180,29 @@
       "attachmentTitle": "Cetak dokumen",
       "attachmentCount": "Claim di dokumen ini punya {count} bukti pengeluaran.",
       "attachmentInclude": "Gabungkan bukti pengeluaran claim ke dalam satu PDF",
-      "attachmentPdfNotice": "Bukti berupa gambar dimasukkan ke halaman berikutnya, satu per halaman, berikut nomor claim asalnya. Bukti yang sudah berformat PDF tidak bisa digabung — namanya tetap didaftarkan pada halaman terakhir agar bisa dibuka terpisah.",
-      "attachmentConfirm": "Cetak"
+      "attachmentPdfNotice": "Bukti berupa gambar ditambahkan di halaman-halaman berikutnya, satu gambar per halaman, lengkap dengan nomor claim asalnya. Bukti berformat PDF tidak bisa digabung, tetapi namanya dicantumkan di halaman terakhir supaya bisa dibuka terpisah.",
+      "attachmentConfirm": "Cetak",
+      "claimCount": "Dokumen ini merangkum {count} claim.",
+      "claimInclude": "Gabungkan dokumen claim-nya ke dalam satu PDF",
+      "claimNotice": "Tiap claim dicetak utuh di lembar berikutnya, sesuai urutannya di rincian halaman pertama, lengkap dengan tanda tangan penyetujunya.",
+      "bothNotice": "Bukti pengeluaran menempel pada claim-nya masing-masing, bukan dikumpulkan di belakang rangkuman -- supaya tiap claim tetap lengkap bila kelak dipisahkan, dan tidak ada kuitansi yang tercetak dua kali."
     },
     "cannotCreate": {
       "title": "Belum bisa membuat formulir petty cash",
-      "noPermission": "Akun Anda belum memegang permission untuk mengajukan petty cash.",
-      "noCeiling": "Permissionnya sudah ada, tetapi cabang yang bisa Anda akses belum punya plafon petty cash yang aktif. Petty cash hanya bisa diajukan di cabang yang kas kecilnya memang ada.",
+      "noPermission": "Akun Anda belum punya permission untuk mengajukan petty cash.",
+      "noCeiling": "Permission Anda sudah ada, tetapi belum ada cabang dalam akses Anda yang punya plafon petty cash aktif.",
       "ceilingList": "Cabang yang plafonnya sudah aktif: {branches}.",
       "noCeilingAtAll": "Belum ada satu pun cabang yang punya plafon aktif. Tetapkan plafonnya dulu di Master > Plafon Petty Cash."
     },
-    "department": "Department"
+    "department": "Department",
+    "export": {
+      "button": "Export Excel",
+      "loading": "Menyiapkan berkas Excel...",
+      "success": "Data Petty Cash berhasil di-export.",
+      "failed": "Export data Petty Cash gagal."
+    },
+    "onlyMyReceipt": "Menunggu saya ambil uangnya",
+    "onlyWithoutOtherPayment": "Belum dijadikan Other Payment"
   },
   "form": {
     "createTitle": "Buat Petty Cash",
@@ -209,8 +234,8 @@
     "claims": "Claim yang dibayar",
     "claimsHint": "Hanya claim MILIK ANDA yang sudah diterima dan nominalnya tidak melebihi ambang cabang yang muncul di sini.",
     "claimsHintThreshold": "Hanya claim MILIK ANDA yang sudah diterima dan nominalnya tidak melebihi Rp {threshold} yang muncul di sini. Claim yang lebih besar dari itu dibayar Finance, bukan dari kas kecil cabang.",
-    "claimsTeamHint": "Claim Anda sendiri dan claim yang boleh Anda wakilkan di cabang ini. Claim jajaran staf tidak muncul -- mereka wajib mengajukan petty cash-nya sendiri.",
-    "claimsTeamHintThreshold": "Claim Anda sendiri dan claim yang boleh Anda wakilkan di cabang ini, yang sudah diterima dan nominalnya tidak melebihi Rp {threshold}. Claim jajaran staf tidak muncul -- mereka wajib mengajukan petty cash-nya sendiri.",
+    "claimsTeamHint": "Claim Anda sendiri dan claim yang boleh Anda wakilkan di cabang ini. Claim jajaran staf dan supervisor tidak muncul -- mereka wajib mengajukan petty cash-nya sendiri.",
+    "claimsTeamHintThreshold": "Claim Anda sendiri dan claim yang boleh Anda wakilkan di cabang ini, yang sudah diterima dan nominalnya tidak melebihi Rp {threshold}. Claim jajaran staf dan supervisor tidak muncul -- mereka wajib mengajukan petty cash-nya sendiri.",
     "noEligible": "Tidak ada claim Anda yang siap diambil dari kas kecil cabang ini.",
     "selected": "{count} claim dipilih",
     "claimCount": "Claim dipilih",
@@ -263,9 +288,9 @@
     "approvals": "Riwayat Approval",
     "approvalsEmpty": "Belum ada tahap approval pada dokumen ini.",
     "ceiling": "Keadaan kas kecil",
-    "amountChanged": "Nilai claim ini sudah berubah menjadi Rp {now} sesudah masuk ke formulir petty cash ini. Yang dibayarkan tetap Rp {form}.",
+    "amountChanged": "Sesudah masuk formulir ini, nilai claim ini berubah menjadi Rp {now}. Yang dibayarkan tetap Rp {form}.",
     "amountMismatch": "Nominal claim berubah sesudah masuk formulir ini. Periksa sebelum uangnya diambil.",
-    "claimsReleased": "Claim di atas sudah dilepas dari formulir ini, jadi tetap bisa dimasukkan ke Petty Cash yang baru.",
+    "claimsReleased": "Claim di atas sudah dilepas dari formulir ini dan bisa dimasukkan ke Petty Cash baru.",
     "loadFailed": "Gagal memuat detail petty cash.",
     "sectionDocument": "Keterangan Formulir",
     "sectionTimeline": "Perjalanan Dokumen",
@@ -288,7 +313,8 @@
     "expandAll": "Buka semua rincian",
     "collapseAll": "Tutup semua rincian",
     "claimTotal": "Total claim",
-    "noClaims": "Tidak ada claim yang tertaut pada formulir ini."
+    "noClaims": "Tidak ada claim yang tertaut pada formulir ini.",
+    "waitingVoucherNotice": "Uang belum bisa diambil. Other Payment atas petty cash ini harus disetujui penuh lebih dulu."
   },
   "action": {
     "submit": "Ajukan",
@@ -303,27 +329,27 @@
     "adjust": "Sesuaikan Saldo",
     "approveConfirm": {
       "title": "Setujui Petty Cash?",
-      "text": "Petty Cash {nomor} senilai Rp {nominal} akan disetujui atas nama Anda. Bila ini persetujuan terakhir, dokumennya langsung siap diambil uangnya oleh pemohon.",
+      "text": "Petty Cash {nomor} senilai Rp {nominal} akan disetujui atas nama Anda. Bila ini persetujuan terakhir, pemohon bisa langsung mengambil uangnya.",
       "button": "Ya, setujui"
     },
     "rejectConfirm": {
       "title": "Tolak Petty Cash?",
-      "text": "Petty Cash {nomor} akan ditolak dan perjalanannya berhenti di sini. Claim di dalamnya dilepas dan bisa dipakai formulir lain. Bila yang Anda maksud hanya minta perbaikan, pakai Kembalikan untuk revisi.",
+      "text": "Petty Cash {nomor} akan ditolak dan tidak bisa diproses lagi. Claim di dalamnya dilepas dan bisa dipakai di formulir lain. Kalau Anda hanya ingin minta perbaikan, pakai Kembalikan untuk revisi.",
       "button": "Ya, tolak"
     },
     "returnConfirm": {
       "title": "Kembalikan Petty Cash ke pemohon?",
-      "text": "Petty Cash {nomor} dikembalikan ke pemohon beserta alasan Anda. Tanda tangan yang sudah ada dibongkar, dan sesudah diperbaiki dokumennya mengulang approval dari tahap pertama.",
+      "text": "Petty Cash {nomor} dikembalikan ke pemohon beserta alasan Anda. Persetujuan yang sudah masuk gugur, dan setelah diperbaiki, dokumen ini mengulang approval dari tahap pertama.",
       "button": "Ya, kembalikan"
     },
     "submitConfirm": {
       "title": "Ajukan Petty Cash?",
-      "text": "Petty Cash {nomor} akan diajukan ke proses approval dan tidak dapat diubah lagi. Isinya diperiksa ulang terhadap keadaan claim sekarang.",
+      "text": "Petty Cash {nomor} akan diajukan ke proses approval dan tidak dapat diubah lagi. Saat diajukan, isinya dicocokkan lagi dengan data claim terbaru.",
       "button": "Ya, ajukan"
     },
     "receiveConfirm": {
       "title": "Terima Uang Petty Cash?",
-      "text": "Anda menyatakan sudah menerima uang tunai sebesar Rp {nominal} dari pemegang kas kecil cabang untuk Petty Cash {nomor}. Saldo kas kecil terpotong, claim di dalamnya ditandai sudah dibayar, dan pernyataan ini tidak dapat dibatalkan.",
+      "text": "Dengan ini Anda menyatakan sudah menerima uang tunai Rp {nominal} dari pemegang kas kecil cabang untuk Petty Cash {nomor}. Saldo kas kecil akan dipotong dan claim di dalamnya ditandai sudah dibayar. Pernyataan ini tidak bisa dibatalkan.",
       "button": "Ya, sudah saya terima"
     },
     "cancelConfirm": {
@@ -390,7 +416,7 @@
       "branch": "Cabang",
       "branchLocked": "Cabang tidak bisa diubah setelah dokumennya dibuat.",
       "branchNoCeilingItem": "Plafon belum diatur",
-      "branchNoCeiling": "Plafon petty cash cabang ini belum diatur, jadi top up belum bisa dibuat untuknya. Aturlah plafonnya dulu di Master Plafon Petty Cash, atau pilih cabang lain.",
+      "branchNoCeiling": "Plafon petty cash cabang ini belum diatur, jadi top up belum bisa dibuat. Atur dulu plafonnya di Master Plafon Petty Cash, atau pilih cabang lain.",
       "branchNoCeilingBasis": "Daftar petty cash belum bisa diambil: plafon cabang ini belum diatur.",
       "sectionBasis": "Dasar top up",
       "rangeFrom": "Dari tanggal",
@@ -406,7 +432,7 @@
       "basisClaimCount": "{n} claim",
       "basisCount": "{n} petty cash",
       "basisTotal": "Total yang akan di-top up",
-      "basisPreviewNote": "Tahap tampilan. Angka ini belum dipakai saat menyimpan -- nominal yang tersimpan masih dihitung dari plafon dikurangi saldo.",
+      "basisPreviewNote": "Angka ini hanya untuk dilihat dan belum dipakai saat menyimpan. Nominal yang tersimpan masih plafon dikurangi saldo.",
       "sectionDoc": "Keterangan dokumen",
       "date": "Tanggal",
       "subject": "Perihal",
@@ -419,29 +445,40 @@
       "threshold": "Ambang peringatan {percentage}%",
       "computed": "Nominal yang akan diajukan",
       "computedHint": "Dihitung sistem: plafon dikurangi saldo berjalan. Tidak bisa diisi sendiri.",
-      "fillsCeiling": "Saldo sekarang ditambah top up berhenti tepat di plafon -- tidak pernah melebihinya. Nominalnya tidak bisa diisi sendiri, dan dihitung ulang sistem saat dokumennya diajukan.",
+      "fillsCeiling": "Top up ini mengisi saldo tepat sampai plafon, tidak lebih. Nominalnya tidak bisa diisi sendiri dan akan dihitung ulang sistem saat dokumen diajukan.",
       "full": "Saldo kas kecil sudah penuh. Tidak ada yang perlu diisi.",
       "running": "Masih ada pengajuan top up yang berjalan untuk cabang ini: {number} ({status}). Selesaikan atau batalkan dulu yang itu.",
       "noState": "Keadaan kas kecil cabang ini belum bisa dibaca, jadi nominalnya belum bisa dihitung. Pastikan cabangnya punya plafon petty cash yang aktif, lalu coba lagi.",
       "saveConfirm": {
         "title": "Simpan Top Up?",
-        "text": "Nominal yang diajukan {nominal} -- plafon dikurangi saldo kas kecil saat ini. Dokumennya disimpan sebagai draft dan belum masuk approval; nominalnya dihitung ulang sistem saat diajukan, mengikuti saldo kas kecil saat itu.",
+        "text": "Nominal yang diajukan {nominal}, yaitu plafon dikurangi saldo kas kecil saat ini. Dokumen disimpan sebagai draft dan belum masuk approval. Saat diajukan nanti, nominalnya dihitung ulang dari saldo kas kecil pada saat itu.",
         "button": "Ya, simpan"
       },
       "updateConfirm": {
         "title": "Simpan Perubahan Top Up?",
-        "text": "Perubahan pada Top Up {nomor} akan disimpan. Nominalnya saat ini {nominal} -- plafon dikurangi saldo kas kecil -- dan tetap dihitung ulang sistem saat diajukan.",
+        "text": "Perubahan pada Top Up {nomor} akan disimpan. Nominalnya saat ini {nominal} (plafon dikurangi saldo kas kecil) dan akan dihitung ulang saat diajukan.",
         "button": "Ya, simpan"
       },
       "saved": "Top Up tersimpan sebagai draft dan belum masuk approval.",
       "updated": "Perubahan Top Up tersimpan.",
       "saveFailed": "Top Up gagal disimpan.",
-      "updateFailed": "Perubahan Top Up gagal disimpan."
+      "updateFailed": "Perubahan Top Up gagal disimpan.",
+      "runningApproved": "Top Up {number} sudah disetujui, tetapi saldonya belum diisi karena masih menunggu Jurnal Umum untuk dokumen itu disetujui. Setelah itu, top up berikutnya untuk cabang ini baru bisa dibuat. Kalau pengajuan itu ternyata keliru, Anda bisa membatalkannya selama belum ditarik ke Jurnal Umum.",
+      "attachments": {
+        "label": "Lampiran",
+        "hint": "JPG, JPEG, PNG, atau PDF. Satu berkas paling besar {max} KB.",
+        "existing": "Sudah dilampirkan",
+        "pending": "Menunggu dikirim ({n})",
+        "remove": "Buang",
+        "undo": "Kembalikan",
+        "rejectedType": "\"{file}\" bukan gambar maupun PDF, jadi tidak ikut dilampirkan.",
+        "rejectedSize": "\"{file}\" lebih besar dari {max} KB, jadi tidak ikut dilampirkan."
+      }
     },
     "detail": {
       "title": "Detail Top Up",
       "balanceNow": "Saldo sekarang",
-      "balanceDrift": "Saldo sudah turun lagi sejak pengajuan ini dibuat. Uang sebesar nominal yang disetujui tidak akan mengembalikan saldo tepat ke plafon.",
+      "balanceDrift": "Saldo sudah turun lagi sejak pengajuan ini dibuat, jadi nominal yang disetujui tidak akan mengembalikan saldo tepat ke plafon.",
       "added": "Sudah ditambah",
       "notAdded": "Tidak jadi ditambah",
       "basisPeriod": "Periode dasar",
@@ -454,7 +491,11 @@
       "createdAt": "Dibuat pada",
       "rejectedAt": "Ditolak",
       "cancelledAt": "Dibatalkan",
-      "basisCollectedBy": "Diambil oleh"
+      "basisCollectedBy": "Diambil oleh",
+      "creditedAt": "Saldo diisi",
+      "creditedPending": "Menunggu Jurnal Umum disetujui",
+      "attachmentSection": "Lampiran",
+      "attachmentEmpty": "Pengajuan ini tidak membawa lampiran."
     },
     "action": {
       "submitConfirm": {
@@ -483,17 +524,17 @@
       "cancelTitle": "Batalkan Top Up",
       "rejectConfirm": {
         "title": "Tolak Top Up?",
-        "text": "Top Up {nomor} akan ditolak dan perjalanannya berhenti di sini. Saldo kas kecil tidak bertambah.",
+        "text": "Top Up {nomor} akan ditolak dan tidak bisa diproses lagi. Saldo kas kecil tidak akan bertambah dari dokumen ini.",
         "button": "Ya, tolak"
       },
       "approveConfirm": {
         "title": "Setujui Top Up?",
-        "text": "Top Up {nomor} akan disetujui. Bila ini persetujuan terakhir, saldo kas kecil langsung bertambah dan uangnya dianggap dikirim.",
+        "text": "Top Up {nomor} akan disetujui. Saldo kas kecil belum bertambah pada tahap ini, dan baru bertambah setelah Jurnal Umum untuk dokumen ini disetujui.",
         "button": "Ya, setujui"
       },
       "cancelConfirm": {
         "title": "Batalkan Top Up?",
-        "text": "Top Up {nomor} akan dibatalkan dan tidak akan diajukan ulang. Nomornya sudah resmi terbit, jadi dokumennya tetap tersimpan beserta alasan pembatalan Anda. Pengajuan baru bisa dibuat setelah ini.",
+        "text": "Top Up {nomor} akan dibatalkan dan tidak bisa diajukan ulang. Nomornya sudah terbit, jadi dokumennya tetap tersimpan beserta alasan pembatalan Anda. Pengajuan baru bisa dibuat setelah ini.",
         "button": "Ya, batalkan"
       },
       "deleteConfirm": {
@@ -503,7 +544,7 @@
       },
       "returnConfirm": {
         "title": "Kembalikan Top Up ke pemohon?",
-        "text": "Top Up {nomor} dikembalikan ke pemohon beserta alasan Anda. Tanda tangan yang sudah ada dibongkar, dan sesudah diperbaiki dokumennya mengulang approval dari tahap pertama. Nomornya tidak berubah.",
+        "text": "Top Up {nomor} dikembalikan ke pemohon beserta alasan Anda. Persetujuan yang sudah masuk gugur, dan setelah diperbaiki, dokumen ini mengulang approval dari tahap pertama. Nomornya tidak berubah.",
         "button": "Ya, kembalikan"
       },
       "returnTitle": "Kembalikan Top Up"
@@ -516,10 +557,20 @@
     "emptySubtitle": "Data akan muncul di sini setelah pengajuan top up dibuat.",
     "cannotCreate": {
       "title": "Belum bisa mengajukan top up",
-      "noPermission": "Akun Anda belum memegang permission untuk mengajukan top up petty cash.",
-      "noCeiling": "Permissionnya sudah ada, tetapi cabang yang bisa Anda akses belum punya plafon petty cash yang aktif. Top up hanya mengisi kembali kas kecil yang memang ada.",
+      "noPermission": "Akun Anda belum punya permission untuk mengajukan top up petty cash.",
+      "noCeiling": "Permission Anda sudah ada, tetapi belum ada cabang dalam akses Anda yang punya plafon petty cash aktif.",
       "ceilingList": "Cabang yang plafonnya sudah aktif: {branches}.",
       "noCeilingAtAll": "Belum ada satu pun cabang yang punya plafon aktif. Tetapkan plafonnya dulu di Master > Plafon Petty Cash."
+    },
+    "journal": {
+      "tag": "Sudah masuk Jurnal Umum {number} ({status})",
+      "cancelBlocked": "Batalkan atau tolak dulu Jurnal Umum {number}. Sesudah itu top up ini bisa dibatalkan."
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Menyiapkan berkas Excel...",
+      "success": "Data Top Up Petty Cash berhasil di-export.",
+      "failed": "Export data Top Up Petty Cash gagal."
     }
   },
   "status": {

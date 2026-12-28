@@ -93,6 +93,24 @@ class CashAdvanceRealizationModuleSeeder extends Seeder
             ['unreceive', 'Undo Receive Realisasi FPU', 'Membatalkan penerimaan berkas Realisasi FPU sehingga dokumennya kembali ke status disetujui. Tanggal pembayaran yang sudah dijanjikan ikut dibatalkan.', false],
 
             /*
+            | Mengembalikan dokumen ke pemohon untuk diperbaiki, DARI MEJA
+            | FINANCE -- bukan dari tahap approval.
+            |
+            | Dipisah dari unreceive walau pengembalian dari "ON CHECKING"
+            | ikut menarik penerimaan berkasnya. Keduanya mundur, tetapi
+            | mundurnya ke tempat yang berbeda: unreceive menaruh dokumennya
+            | kembali di antrean Finance tanpa menyentuh isinya, yang ini
+            | menyerahkannya kepada pemohon untuk diubah.
+            |
+            | Yang memegangnya menentukan isi dokumen harus diperbaiki, dan
+            | itu bukan pekerjaan yang sama dengan membetulkan kekeliruan
+            | administrasi sendiri.
+            |
+            | Tanpa scope, sama seperti meja Finance lainnya.
+            */
+            ['finance_return', 'Return Realisasi FPU for Revision', 'Mengembalikan Realisasi FPU ke pemohon untuk diperbaiki dari meja Finance, sebelum prosesnya tuntas. Pengajuan ulangnya langsung kembali ke Finance tanpa melewati approval lagi.', false],
+
+            /*
             | Pemeriksaan sebelum kekurangannya dibayarkan.
             |
             | Realisasi yang nilainya melebihi FPU-nya dikerjakan dua orang:

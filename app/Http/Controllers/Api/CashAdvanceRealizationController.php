@@ -114,6 +114,13 @@ class CashAdvanceRealizationController extends Controller
 
             $canSubmit = $user->hasPermission(self::PERMISSION_PREFIX . '.submit');
 
+            /*
+            | Dipisah dari $abilities karena closure pembentuk baris di bawah
+            | tidak menangkapnya -- sama seperti $canSubmit. Satu panggilan
+            | izin untuk seluruh halaman, bukan satu per baris.
+            */
+            $canFinanceReturn = $user->hasPermission(self::PERMISSION_PREFIX . '.finance_return');
+
             $abilities = [
                 /*
                 | Berdiri di rantai approval modul ini.
@@ -138,6 +145,16 @@ class CashAdvanceRealizationController extends Controller
                 | uangnya berpindah.
                 */
                 'can_receive' => $user->hasPermission(self::PERMISSION_PREFIX . '.receive'),
+
+                /*
+                | Mengembalikan dokumen ke pemohon DARI meja Finance.
+                |
+                | Berdiri sendiri, bukan turunan .receive: yang menerima
+                | berkas belum tentu yang berhak memutuskan isinya perlu
+                | diperbaiki, dan sebaliknya. Keputusan per barisnya ada
+                | pada can_finance_return di tiap baris daftar.
+                */
+                'can_finance_return' => $canFinanceReturn,
 
                 /*
                 | Dua wewenang terpisah mengikuti arah perpindahan uangnya.
@@ -273,6 +290,7 @@ class CashAdvanceRealizationController extends Controller
                     $user,
                     $approvalService,
                     $canSubmit,
+                    $canFinanceReturn,
                 ): array {
                     $status = strtoupper(trim((string) $realization->status));
 
@@ -371,6 +389,28 @@ class CashAdvanceRealizationController extends Controller
                         | tetapi tidak yang keluar.
                         */
                         'can_finance_approve' => $this->bolehApproveFinance($user, $realization),
+
+                        /*
+                        | Boleh mengembalikan baris INI ke pemohon dari meja
+                        | Finance.
+                        |
+                        | Syaratnya disalin dari financeReturn() dan harus
+                        | tetap sama persis dengannya: tombol yang muncul di
+                        | luar jendelanya akan dijawab "tahapnya tidak
+                        | sesuai" setelah alasannya diketik, dan yang
+                        | membacanya menyimpulkan sistemnya rusak, bukan
+                        | dirinya salah waktu.
+                        */
+                        'can_finance_return' => $canFinanceReturn
+                            && strtoupper((string) $realization->status) === CashAdvanceRealization::STATUS_APPROVED
+                            && in_array(
+                                strtoupper(trim((string) $realization->finance_status)),
+                                [
+                                    CashAdvanceRealization::FINANCE_WAITING,
+                                    CashAdvanceRealization::FINANCE_ON_CHECKING,
+                                ],
+                                true,
+                            ),
 
                         /*
                         | Jumlah lampiran, dipakai layar untuk menentukan perlu tidaknya
@@ -1594,6 +1634,20 @@ class CashAdvanceRealizationController extends Controller
             $statusSaatIni = strtoupper((string) $realization->status);
             $pengajuanUlang = $statusSaatIni === CashAdvanceRealization::STATUS_NEED_REVISION;
 
+            /*
+            | Dari pintu mana revisinya datang, dibaca SEBELUM apa pun berubah.
+            |
+            | Revisi yang terbuka harus dilihat lebih dulu karena jawabannya
+            | menentukan apakah rantai approval dibuat ulang -- dan setelah
+            | generate() berjalan, keputusannya sudah telanjur diambil.
+            |
+            | tutup() di bawah membaca baris yang sama; dibiarkan begitu
+            | alih-alih dioper, sebab yang dikerjakannya menuntut rinciannya
+            | sudah final sementara yang di sini tidak.
+            */
+            $revisiTerbuka = $pengajuanUlang ? $realization->openRevision() : null;
+            $dariFinance = (bool) $revisiTerbuka?->is_from_finance;
+
             if (
                 !in_array(
                     $statusSaatIni,
@@ -1641,7 +1695,17 @@ class CashAdvanceRealizationController extends Controller
                     ->generateFinalNumber($realization);
             }
 
-            $approvalGenerator->generate($realization);
+            /*
+            | Rantai approvalnya dilewati bila revisinya datang dari Finance.
+            |
+            | Barisnya memang tidak pernah dibongkar saat dikembalikan, jadi
+            | membuatnya ulang di sini akan menggandakannya -- dan dokumen
+            | yang tidak melewati approval lagi tidak punya tahap yang perlu
+            | dibuka.
+            */
+            if (!$dariFinance) {
+                $approvalGenerator->generate($realization);
+            }
 
             $submittedAt = now();
 
@@ -1654,7 +1718,22 @@ class CashAdvanceRealizationController extends Controller
                 ? app(DocumentRevisionService::class)->tutup($realization, $user)
                 : null;
 
-            $realization->status = CashAdvanceRealization::STATUS_IN_PROGRESS;
+            /*
+            | Revisi dari Finance mendarat kembali di meja Finance.
+            |
+            | Statusnya langsung disetujui karena approvalnya memang tidak
+            | pernah dicabut, dan finance_status dikembalikan ke menunggu
+            | diterima -- Finance menerima berkas versi perbaikannya lebih
+            | dulu, baru memeriksanya. Penerimaan ulang itu yang membekukan
+            | jadwal pembayaran dari tanggal yang baru.
+            */
+            if ($dariFinance) {
+                $realization->status = CashAdvanceRealization::STATUS_APPROVED;
+                $realization->finance_status = CashAdvanceRealization::FINANCE_WAITING;
+            } else {
+                $realization->status = CashAdvanceRealization::STATUS_IN_PROGRESS;
+            }
+
             $realization->submitted_by = $user->id;
 
             /*
@@ -1672,6 +1751,19 @@ class CashAdvanceRealizationController extends Controller
 
             $realization->save();
 
+            if ($dariFinance) {
+                $this->catatFinance(
+                    $realization,
+                    CashAdvanceRealizationFinanceLog::EVENT_REVISION_RESUBMITTED,
+                    CashAdvanceRealization::FINANCE_WAITING,
+                    CashAdvanceRealization::FINANCE_WAITING,
+                    $user,
+                    $revisiTerbuka
+                        ? 'Revisi ke-' . $revisiTerbuka->revision_number . ' diajukan ulang.'
+                        : null,
+                );
+            }
+
             DB::commit();
 
             $realization->refresh();
@@ -1683,7 +1775,18 @@ class CashAdvanceRealizationController extends Controller
                 | sebagai dokumen baru, lalu menyetujui perubahan yang justru
                 | menjadi sebab pengembaliannya tanpa melihatnya.
                 */
-                if ($revisiDitutup) {
+                if ($dariFinance) {
+                    /*
+                    | Yang dikabari meja penerimaan, bukan approver.
+                    |
+                    | diajukanUlang() mencari approver tahap aktif, dan pada
+                    | dokumen ini tidak ada satu pun -- kabarnya akan berhenti
+                    | di tengah jalan. Pemegang izin penerimaan yang perlu
+                    | tahu, termasuk yang mengembalikannya: ia salah satu
+                    | dari mereka.
+                    */
+                    $notificationService->notifyReceiptRequest($realization);
+                } elseif ($revisiDitutup) {
                     app(RevisionNotifier::class)->diajukanUlang(
                         $realization,
                         $revisiDitutup,
@@ -1704,7 +1807,11 @@ class CashAdvanceRealizationController extends Controller
             | tidak ikut membatalkan yang lain.
             */
             try {
-                $mailService->sendApprovalRequest($realization);
+                if ($dariFinance) {
+                    $mailService->sendReceiptRequest($realization);
+                } else {
+                    $mailService->sendApprovalRequest($realization);
+                }
             } catch (\Throwable $mailError) {
                 Log::error('[Realisasi FPU] Email approver gagal dikirim', [
                     'cash_advance_realization_id' => $realization->id,
@@ -1715,12 +1822,17 @@ class CashAdvanceRealizationController extends Controller
 
             return response()->json([
                 'success' => true,
-                'message' => __('cash_advance_realization_messages.submit.success'),
+                'message' => $dariFinance
+                    ? __('fund_request_messages.return_for_revision.resubmit_success_finance', [
+                        'number' => $revisiTerbuka?->revision_number ?? 1,
+                    ])
+                    : __('cash_advance_realization_messages.submit.success'),
                 'data' => [
                     'id' => $realization->id,
                     'public_id' => $realization->encrypted_id,
                     'realization_number' => $realization->realization_number,
                     'status' => $realization->status,
+                    'finance_status' => $realization->finance_status,
                 ],
             ], 200);
         } catch (ValidationException $e) {
@@ -2180,6 +2292,236 @@ class CashAdvanceRealizationController extends Controller
             DB::rollBack();
 
             Log::error('[Realisasi FPU] Kembalikan untuk revisi error', [
+                'public_id' => $publicId,
+                'user_id' => $request->user()?->id,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('fund_request_messages.return_for_revision.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Kembalikan untuk revisi DARI MEJA FINANCE
+    |--------------------------------------------------------------------------
+    | Pintu ketiga, di samping pintu approver di atas. Lahir 28 Desember 2026.
+    |
+    | KENAPA PINTU SENDIRI, PADAHAL SUDAH ADA "KEMBALIKAN UNTUK REVISI".
+    |
+    | Pintu approver hanya hidup saat IN PROGRESS, dan pengajuan ulangnya
+    | memutar dokumennya lewat SELURUH rantai approval dari awal. Pada tahap
+    | Finance approvalnya sudah tuntas; memutarnya ulang hanya untuk
+    | membetulkan satu baris rincian berarti meminta tiga tanda tangan yang
+    | sudah pernah diberikan -- dan pada praktiknya yang dipilih orang bukan
+    | itu, melainkan membiarkan dokumennya salah.
+    |
+    | JENDELANYA: status APPROVED, finance_status BELUM TUNTAS.
+    |
+    | Kedua tahap Finance dibuka -- menunggu diterima maupun sedang diperiksa.
+    | Yang terakhir ikut MENARIK PENERIMAAN BERKASNYA, karena berkas yang
+    | sedang dipegang Finance adalah versi lama; tanggal pembayaran yang
+    | sudah dibekukan ikut batal, dan itu dikerjakan ReceiptReversalService
+    | yang sudah memegang aturan tersebut.
+    |
+    | RANTAI APPROVAL TIDAK DIBONGKAR.
+    |
+    | Statusnya memang berpindah ke NEED REVISION, tetapi baris approvalnya
+    | dibiarkan utuh beserta tanda tangannya -- sebab pengajuan ulangnya
+    | tidak melewati approval lagi. Yang membongkarnya akan menghasilkan
+    | dokumen APPROVED tanpa satu pun tanda tangan di cetakannya.
+    |
+    | Konsekuensinya disadari dan dipilih: isi dokumen bisa berubah sesudah
+    | para approver menandatanganinya. Yang menjaga ketelusurannya riwayat
+    | revisi -- alasan pengembalian, potret sebelum dan sesudah, serta daftar
+    | perubahannya tersimpan per revisi.
+    |--------------------------------------------------------------------------
+    */
+    public function financeReturn(
+        string $publicId,
+        Request $request,
+        CashAdvanceRealizationMailService $mailService,
+        DocumentRevisionService $revisionService,
+    ): JsonResponse {
+        $user = $request->user();
+
+        /*
+        | Diperiksa di sini SELAIN di layanannya.
+        |
+        | Kalau hanya di layanan, yang tidak berwenang akan lebih dulu
+        | menabrak validasi dan menerima "alasan wajib diisi" -- pesan yang
+        | mengajaknya mengisi formulir yang tidak akan pernah ia lewati.
+        */
+        if (!$user || !$user->hasPermission(self::PERMISSION_PREFIX . '.finance_return')) {
+            return response()->json([
+                'success' => false,
+                'message' => __('fund_request_messages.return_for_revision.forbidden'),
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'reason' => ['required', 'string', 'min:3', 'max:2000'],
+        ], [], [
+            'reason' => __('fund_request_messages.return_for_revision.reason_label'),
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $id = Crypt::decryptString($publicId);
+
+            $realization = CashAdvanceRealization::query()
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            $financeStatus = strtoupper(trim((string) $realization->finance_status));
+
+            /*
+            | Tahap Finance-nya dijaga DI SINI, bukan di DocumentRevisionService.
+            |
+            | Layanan itu sengaja tidak tahu kolom finance_status ada -- ia
+            | melayani empat modul dan hanya tiga di antaranya memilikinya.
+            | Yang ia jaga status dokumennya, dan itu memang masih dijaga:
+            | FROM_FINANCE bernilai 'APPROVED'.
+            */
+            if (
+                !in_array(
+                    $financeStatus,
+                    [
+                        CashAdvanceRealization::FINANCE_WAITING,
+                        CashAdvanceRealization::FINANCE_ON_CHECKING,
+                    ],
+                    true,
+                )
+            ) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => __('fund_request_messages.return_for_revision.only_finance_stage'),
+                ], 422);
+            }
+
+            /*
+            | Berkasnya ditarik lebih dulu bila sedang dipegang Finance.
+            |
+            | Memakai servis yang sudah ada, bukan menyalin isinya: ia yang
+            | tahu tanggal pembayaran harus ikut batal, dan itu satu-satunya
+            | tempat aturan tersebut tinggal. Jalannya sama persis dengan
+            | unreceive(), termasuk kolom yang ditarik -- finance_status,
+            | bukan status.
+            */
+            $jadwalLama = null;
+
+            if ($financeStatus === CashAdvanceRealization::FINANCE_ON_CHECKING) {
+                $pembatalan = app(ReceiptReversalService::class)->revert(
+                    document: $realization,
+                    approvedStatus: CashAdvanceRealization::FINANCE_WAITING,
+                    receivedStatus: CashAdvanceRealization::FINANCE_ON_CHECKING,
+                    user: $user,
+                    permission: self::PERMISSION_PREFIX . '.finance_return',
+                    notes: $validated['reason'],
+                    statusColumn: 'finance_status',
+                );
+
+                if (!$pembatalan['ok']) {
+                    DB::rollBack();
+
+                    return response()->json([
+                        'success' => false,
+                        'message' => __($pembatalan['message_key']),
+                    ], $pembatalan['status']);
+                }
+
+                $jadwalLama = $pembatalan['scheduled_date'];
+            }
+
+            $hasil = $revisionService->kembalikan(
+                document: $realization,
+                user: $user,
+                reason: $validated['reason'],
+                /* Izinnya sudah diperiksa di atas, sebelum validasi. */
+                permission: null,
+                from: FundRequestRevision::FROM_FINANCE,
+                pertahankanRantai: true,
+            );
+
+            if (!$hasil['ok']) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => __($hasil['message_key'], $hasil['message_replace']),
+                ], $hasil['status']);
+            }
+
+            $this->catatFinance(
+                $realization,
+                CashAdvanceRealizationFinanceLog::EVENT_RETURNED_FOR_REVISION,
+                $financeStatus,
+                CashAdvanceRealization::FINANCE_WAITING,
+                $user,
+                $validated['reason'],
+            );
+
+            DB::commit();
+
+            $revisi = $hasil['revision'];
+
+            $realization->refresh();
+
+            try {
+                app(RevisionNotifier::class)->dikembalikan($realization, $revisi);
+
+                $mailService->sendReturnedForRevision(
+                    $realization,
+                    $user,
+                    $validated['reason'],
+                    (int) $revisi->revision_number,
+                );
+            } catch (\Throwable $notifyError) {
+                Log::error('[Realisasi FPU] Notifikasi pengembalian Finance gagal', [
+                    'cash_advance_realization_id' => $realization->id,
+                    'message' => $notifyError->getMessage(),
+                ]);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => $jadwalLama === null
+                    ? __('fund_request_messages.return_for_revision.success_finance')
+                    : __('fund_request_messages.return_for_revision.success_finance_with_receipt'),
+                'data' => [
+                    'id' => $realization->id,
+                    'public_id' => $realization->encrypted_id,
+                    'realization_number' => $realization->realization_number,
+                    'status' => $realization->status,
+                    'finance_status' => $realization->finance_status,
+                    'revision_count' => (int) $realization->revision_count,
+                    'revision_number' => (int) $revisi->revision_number,
+                    'cancelled_payment_date' => $jadwalLama,
+                ],
+            ], 200);
+        } catch (ValidationException $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first()
+                    ?? __('fund_request_messages.return_for_revision.failed'),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            Log::error('[Realisasi FPU] Kembalikan dari Finance error', [
                 'public_id' => $publicId,
                 'user_id' => $request->user()?->id,
                 'message' => $e->getMessage(),
@@ -6287,6 +6629,7 @@ class CashAdvanceRealizationController extends Controller
             'can_delete' => false,
             'can_cancel' => false,
             'can_receive' => false,
+            'can_finance_return' => false,
             'can_return' => false,
             'can_reimburse' => false,
         ];

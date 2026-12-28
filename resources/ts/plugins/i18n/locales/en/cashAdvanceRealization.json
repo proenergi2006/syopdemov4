@@ -106,7 +106,7 @@
             "attachmentTitle": "Print document",
             "attachmentCount": "This document has {count} attachment(s).",
             "attachmentInclude": "Merge attachments into a single PDF",
-            "attachmentPdfNotice": "Image attachments are added on the following pages, two per page. Attachments that are already PDFs cannot be merged — their names are still listed on the last page so they can be opened separately.",
+            "attachmentPdfNotice": "Image attachments are added on the following pages, two per page. Attachments that are already PDFs cannot be merged, but their names are listed on the last page so they can be opened separately.",
             "attachmentConfirm": "Print",
             "combineTripInclude": "Combine with the business trip document",
             "combineTripNotice": "The business trip will be printed after this document, along with the GA booking files if attachments are combined.",
@@ -243,6 +243,16 @@
             "successFallback": "The receipt was undone.",
             "failedFallback": "The receipt could not be undone."
         },
+        "financeReturn": {
+            "menu": "Return for Revision",
+            "title": "Return this realization to the requester?",
+            "warning": "The document goes back to the requester to be fixed. When they resubmit it, it comes straight back to Finance without going through approval again, so you will be the one receiving it. A receipt already recorded is undone along with its payment date.",
+            "reason": "Reason for Returning",
+            "reasonHint": "The requester reads this. Say which part needs fixing.",
+            "confirm": "Yes, Return It",
+            "confirmTitle": "Return for revision?",
+            "confirmText": "Realization {nomor} goes back to the requester to be fixed."
+        },
         "action": {
             "verify": "Forward for payment"
         },
@@ -256,7 +266,7 @@
         },
         "rejectReturn": {
             "dialogTitle": "Reject the return declaration for {number}",
-            "dialogSubtitle": "The document goes back to the requester so they can declare it again. Say what does not match -- the amount, the destination account, or the evidence.",
+            "dialogSubtitle": "The document goes back to the requester so they can declare it again. Say what does not match: the amount, the destination account, or the evidence.",
             "reasonLabel": "Reason for rejection",
             "reasonPlaceholder": "For example: the money has not reached the company account as of today",
             "confirmButton": "Reject Declaration",
@@ -368,7 +378,7 @@
             "completeItemRow": "Please complete the line on row {number}.",
             "itemDateRequired": "Date on row {number} is required.",
             "itemAttachmentRequired": "Row {number} requires at least one attachment.",
-            "cancelledReasonRequired": "Row {number} is zero. State the reason -- an expense that did not happen still needs an explanation.",
+            "cancelledReasonRequired": "Row {number} is zero. State why the expense did not happen.",
             "invalidFileTitle": "Invalid File",
             "invalidFileType": "\"{name}\" is not a PDF/JPG/JPEG/PNG file.",
             "invalidFileSize": "\"{name}\" is larger than 3MB.",
@@ -381,7 +391,7 @@
             "cancelConfirmText": "Anything you have filled in will be lost.",
             "saveFailed": "Failed to save the realization.",
             "itemTransactionCategoryRequired": "Row {number}: its transaction category has not been selected.",
-            "categoryWithoutItem": "Transaction category {categories} has no lines yet. Add one -- every transaction category on the FPU must be answered by at least one item."
+            "categoryWithoutItem": "Transaction category {categories} has no lines yet. Add one, because every transaction category on the FPU needs at least one item."
         },
         "itemDialog": {
             "title": "Realization Lines",

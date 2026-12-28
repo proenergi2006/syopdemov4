@@ -7,6 +7,7 @@ use App\Models\PurchaseOrderItem;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestItem;
 use App\Models\User;
+use App\Support\DocumentChainGuard;
 use Exception;
 use Illuminate\Support\Facades\DB;
 
@@ -38,13 +39,36 @@ class PurchaseOrderRollbackService
                 );
             }
 
-            $hasDraftGoodsReceive = $po->goodsReceives()
-                ->where('status', 'DRAFT')
-                ->exists();
+            /*
+            | DOKUMEN TERATAS DULU -- lihat App\Support\DocumentChainGuard.
+            |
+            | Sebelum 22 Desember 2026 yang ditanyakan di sini hanya GR
+            | berstatus DRAFT. Aturan bersamanya lebih luas -- apa pun yang
+            | bukan CANCELLED atau REJECTED menahan -- tetapi di modul ini
+            | keduanya menghasilkan keputusan yang sama persis: goods_receives
+            | hanya mengenal DRAFT, POSTED, dan CANCELLED, dan setiap GR yang
+            | POSTED pasti sudah menerima qty sehingga tertahan juga oleh
+            | pemeriksaan status_receive di bawah.
+            |
+            | Pemeriksaan status_receive itu TIDAK dicabut. Ia menjawab
+            | pertanyaan yang berbeda: bukan "ada dokumen di atasnya?"
+            | melainkan "ada barang yang sudah telanjur masuk gudang?". Qty yang
+            | sudah diterima tetap harus menahan walau seluruh GR-nya sudah
+            | dibatalkan dan rollback qty-nya entah bagaimana tidak berjalan.
+            */
+            $gr = DocumentChainGuard::firstLive(
+                $po->goodsReceives(),
+                'goods_receives.status',
+            );
 
-            if ($hasDraftGoodsReceive) {
+            if ($gr) {
                 throw new Exception(
-                    'Purchase Order tidak dapat dibatalkan karena masih ada Goods Receipt berstatus DRAFT.',
+                    DocumentChainGuard::message(
+                        __('document_chain.module.purchase_order'),
+                        __('document_chain.module.goods_receive'),
+                        $gr,
+                        'nomor_gr',
+                    ),
                 );
             }
 

@@ -34,8 +34,6 @@ return [
     'status' => 'Status',
     'requester' => 'Diajukan Oleh',
 
-    'paid_from' => 'Dibayar Dari',
-    'payee' => 'Dibayarkan Kepada',
     'check_number' => 'Nomor Cek/Giro',
 
     'documents' => 'Dokumen yang Dicairkan',

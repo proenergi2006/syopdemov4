@@ -38,6 +38,7 @@
       "status": "Status"
     },
     "notNumbered": "Not numbered yet",
+    "moreSources": "+{n} more",
     "notInAccurate": "Its latest content has not reached Accurate. Open its edit page and press Save to send it again.",
     "menu": {
       "waitingMyApprovalBadge": "Awaiting your approval",
@@ -45,7 +46,8 @@
       "edit": "Edit",
       "submit": "Submit",
       "print": "Print PDF",
-      "delete": "Delete"
+      "delete": "Delete",
+      "cancel": "Cancel document"
     },
     "print": {
       "dialogTitle": "Print {number}?",
@@ -66,7 +68,7 @@
     },
     "submit": {
       "confirmTitle": "Submit this Other Payment?",
-      "confirmText": "{number} will go to its approvers, and from then on it cannot be changed until someone sends it back.",
+      "confirmText": "{number} will go to its approvers and can no longer be changed unless it is returned for revision.",
       "confirmButton": "Yes, submit",
       "loading": "Submitting the voucher...",
       "success": "Other Payment submitted.",
@@ -79,11 +81,17 @@
       "loading": "Deleting the voucher and its document in Accurate...",
       "success": "Other Payment deleted.",
       "failed": "The Other Payment could not be deleted."
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Preparing the Other Payment Excel file...",
+      "success": "Other Payment data exported successfully.",
+      "failed": "The Other Payment export could not be processed."
     }
   },
   "create": {
     "title": "Create Other Payment",
-    "subtitle": "Choose the document to be disbursed. One Other Payment raises one document.",
+    "subtitle": "Choose the documents this voucher will disburse.",
     "back": "Back to list",
     "step1": {
       "title": "Department, Branch & Document Type",
@@ -91,7 +99,7 @@
       "label": "Document Type",
       "branch": "Branch",
       "department": "Department",
-      "filterHint": "Only documents from this department and branch are offered. Every document on one Other Payment must match all three.",
+      "filterHint": "Only documents from this department and branch are offered. Every document on one Other Payment must share the same type, branch, and department.",
       "autoFilled": "Filled in automatically from your account scope.",
       "typeSingle": "Branch accounts only issue vouchers for Petty Cash.",
       "typeLocked": "Locked because documents are already chosen. Remove them to change the type.",
@@ -131,6 +139,7 @@
       "category": "Transaction Category",
       "amount": "Document Amount",
       "requester": "Requester",
+          "preparedBy": "Prepared By",
       "status": "Document Status",
       "receivedAt": "Paperwork Received",
       "scheduledPaymentDate": "Payment Schedule",
@@ -158,6 +167,7 @@
       "fields": {
         "cashBank": "Cash / Bank",
         "otherPaymentNumber": "Other Payment Number",
+        "otherPaymentNumberAuto": "Issued automatically on save",
         "date": "Date",
         "checkNumber": "Cheque No",
         "payee": "Payee",
@@ -205,7 +215,7 @@
     "attachmentPending": "Incomplete",
     "approvalTitle": "Approval History",
     "approvalEmpty": "No approval history yet. This voucher has not been submitted.",
-    "approvalResetByRevision": "The approval chain was rebuilt when this voucher was returned for revision. Signatures from the previous round are kept in the Revision History below, and a new chain is created once the voucher is submitted again.",
+    "approvalResetByRevision": "The approval steps were rebuilt when this voucher was returned for revision. Approvals from the previous round are kept in the Revision History below, and new steps are created once the voucher is submitted again.",
     "approve": {
       "button": "Approve",
       "dialogTitle": "Approve Other Payment {number}?",
@@ -228,6 +238,18 @@
       "loading": "Saving the rejection...",
       "success": "Other Payment rejected.",
       "failed": "The Other Payment could not be rejected."
+    },
+    "cancel": {
+      "button": "Cancel document",
+      "dialogTitle": "Cancel Other Payment {number}?",
+      "dialogSubtitle": "Its document will be removed from Accurate Online, but the voucher stays here together with the reason it was cancelled. The cash advances/claims inside it can be used by another voucher.",
+      "confirmButton": "Yes, cancel it",
+      "notesLabel": "Reason for cancellation",
+      "notesPlaceholder": "Explain the reason for cancellation",
+      "notesRequired": "A cancellation reason of at least 3 characters is required.",
+      "loading": "Cancelling the voucher...",
+      "success": "Other Payment cancelled.",
+      "failed": "The Other Payment could not be cancelled."
     }
   },
   "edit": {

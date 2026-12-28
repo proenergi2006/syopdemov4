@@ -17,6 +17,7 @@ import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
 import { useRefreshStamp } from '@core/composable/useRefreshStamp'
 import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { usePermissionStore } from '@/stores/permission'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 import { useNavigationStore } from '@/stores/navigation'
 import type { RevisionEntry } from '@/components/fund_request/revision'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
@@ -388,6 +389,29 @@ const STATUS_COLORS: Record<string, string> = {
 }
 
 const statusColor = (status: string): string => STATUS_COLORS[status] ?? 'info'
+
+/*
+ * Satu penanda di bawah nomor perdin, yang paling mendesak saja. Dulu tiga
+ * chip yang bisa menumpuk di bawah nomor dan membuat baris setinggi isinya.
+ * Urutannya: menunggu tanda tangan Anda, lalu tanggal berangkat yang sudah
+ * lewat (dokumennya masih bisa diajukan), lalu kunci FPU selagi persetujuan
+ * berjalan. warna null berarti teks redup biasa.
+ */
+const penandaBaris = (row: TripRow): { teks: string; warna: string | null; petunjuk?: string } | null => {
+  if (row.can_approve)
+    return { teks: t('businessTrip.list.waitingMyApprovalBadge'), warna: 'warning' }
+
+  if (row.is_departure_passed && row.is_submittable)
+    return { teks: t('businessTrip.list.departurePassedBadge'), warna: 'error', petunjuk: t('businessTrip.list.departurePassedHint') }
+
+  if (row.status === 'IN PROGRESS') {
+    return row.allows_parallel_cash_advance
+      ? { teks: t('businessTrip.list.fpuUnlockedBadge'), warna: 'success' }
+      : { teks: t('businessTrip.list.fpuLockedBadge'), warna: null }
+  }
+
+  return null
+}
 
 const formatDate = (nilai?: string | null): string => {
   if (!nilai)
@@ -1487,7 +1511,7 @@ onMounted(async () => {
 <template>
   <section>
     <VAlert
-      v-if="!canView"
+      v-if="permissionStore.isLoaded && !canView"
       type="warning"
       variant="tonal"
       class="mb-4"
@@ -1538,7 +1562,7 @@ onMounted(async () => {
           <VRow>
             <VCol
               cols="12"
-              md="4"
+              md="6"
             >
               <VTextField
                 v-model="searchQuery"
@@ -1553,8 +1577,36 @@ onMounted(async () => {
             </VCol>
 
             <VCol
+              cols="6"
+              md="3"
+            >
+              <AppDateTimePicker
+                v-model="departFrom"
+                :label="t('businessTrip.list.departFrom')"
+                density="compact"
+                clearable
+                hide-details
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
+              />
+            </VCol>
+
+            <VCol
+              cols="6"
+              md="3"
+            >
+              <AppDateTimePicker
+                v-model="departTo"
+                :label="t('businessTrip.list.departTo')"
+                density="compact"
+                clearable
+                hide-details
+                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
+              />
+            </VCol>
+
+            <VCol
               cols="12"
-              md="4"
+              md="6"
             >
               <VSelect
                 v-model="statusFilter"
@@ -1569,32 +1621,6 @@ onMounted(async () => {
               />
             </VCol>
 
-            <VCol
-              cols="12"
-              md="4"
-            >
-              <AppDateTimePicker
-                v-model="departFrom"
-                :label="t('businessTrip.list.departFrom')"
-                density="compact"
-                clearable
-                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
-              />
-            </VCol>
-
-            <VCol
-              cols="12"
-              md="4"
-            >
-              <AppDateTimePicker
-                v-model="departTo"
-                :label="t('businessTrip.list.departTo')"
-                density="compact"
-                clearable
-                :config="{ dateFormat: 'Y-m-d', position: 'below' }"
-              />
-            </VCol>
-
             <!--
               Hanya bagi yang memang berdiri di rantai approval modul ini.
 
@@ -1606,7 +1632,7 @@ onMounted(async () => {
             <VCol
               v-if="abilities.is_approver"
               cols="12"
-              md="4"
+              md="6"
             >
               <div class="bt-approval-filter">
                 <div class="d-flex align-center gap-3 min-w-0">
@@ -1699,8 +1725,21 @@ onMounted(async () => {
 
         <VDivider />
 
-        <div class="bt-table-scroll">
-          <VTable class="text-no-wrap">
+        <div>
+          <!--
+            Kolom berlebar tetap dengan tinggi baris seragam -- lihat
+            resources/styles/_daftar-tabel.scss. Periode dan lama perjalanan
+            menumpang di bawah tujuan; department · jabatan di bawah pegawai.
+          -->
+          <VTable class="dt-tabel">
+            <colgroup>
+              <col style="inline-size: 3.5rem;">
+              <col style="inline-size: 24%;">
+              <col style="inline-size: 26%;">
+              <col style="inline-size: 28%;">
+              <col>
+            </colgroup>
+
             <thead>
               <tr>
                 <th scope="col">
@@ -1716,12 +1755,6 @@ onMounted(async () => {
                   {{ t('businessTrip.columns.destination') }}
                 </th>
                 <th scope="col">
-                  {{ t('businessTrip.columns.period') }}
-                </th>
-                <th scope="col">
-                  {{ t('businessTrip.columns.duration') }}
-                </th>
-                <th scope="col">
                   {{ t('businessTrip.columns.status') }}
                 </th>
               </tr>
@@ -1733,95 +1766,25 @@ onMounted(async () => {
                 :key="row.public_id"
                 :class="{ 'bt-row-need-approval': row.can_approve }"
               >
-                <td class="text-medium-emphasis">
+                <td class="dt-no text-medium-emphasis">
                   {{ ((currentPage - 1) * rowPerPage) + Number(index) + 1 }}
                 </td>
 
-                <td>
+                <td class="dt-nomor">
                   <VMenu location="bottom start">
                     <template #activator="{ props }">
-                      <div
+                      <button
                         v-bind="props"
-                        class="bt-number-action d-inline-flex flex-column gap-1"
+                        type="button"
+                        class="dt-nomor-aksi"
                       >
-                        <div class="d-flex align-center gap-1 font-weight-medium text-primary">
-                          <span>{{ row.trip_number || '-' }}</span>
+                        <TruncatedText :text="row.trip_number || '-'" />
 
-                          <VIcon
-                            icon="tabler-chevron-down"
-                            size="16"
-                          />
-                        </div>
-
-                        <VChip
-                          v-if="row.can_approve"
-                          size="x-small"
-                          color="warning"
-                          variant="tonal"
-                        >
-                          <VIcon
-                            icon="tabler-alert-circle"
-                            size="14"
-                            start
-                          />
-
-                          {{ t('businessTrip.list.waitingMyApprovalBadge') }}
-                        </VChip>
-
-                        <!--
-                          Menjelaskan kenapa FPU-nya sudah boleh dibuat atau masih
-                          terkunci. Hanya muncul selagi persetujuannya berjalan --
-                          setelah disetujui, keduanya sama saja.
-                        -->
-                        <VChip
-                          v-if="row.status === 'IN PROGRESS'"
-                          size="x-small"
-                          :color="row.allows_parallel_cash_advance ? 'success' : 'secondary'"
-                          variant="tonal"
-                        >
-                          <VIcon
-                            :icon="row.allows_parallel_cash_advance ? 'tabler-lock-open' : 'tabler-lock'"
-                            size="14"
-                            start
-                          />
-
-                          {{ row.allows_parallel_cash_advance
-                            ? t('businessTrip.list.fpuUnlockedBadge')
-                            : t('businessTrip.list.fpuLockedBadge') }}
-                        </VChip>
-
-                        <!--
-                          Tanggal berangkatnya sudah lewat sementara dokumennya
-                          masih menggantung. Disebut di sini supaya tidak perlu
-                          menekan Ajukan dulu untuk mengetahuinya.
-
-                          Hanya pada status yang memang masih bisa diajukan --
-                          pada perdin yang sudah berjalan, tanggal yang lewat
-                          memang wajar.
-                        -->
-                        <VChip
-                          v-if="row.is_departure_passed && row.is_submittable"
-                          size="x-small"
-                          color="error"
-                          variant="tonal"
-                        >
-                          <VIcon
-                            icon="tabler-calendar-x"
-                            size="14"
-                            start
-                          />
-
-                          {{ t('businessTrip.list.departurePassedBadge') }}
-
-                          <VTooltip
-                            activator="parent"
-                            location="top"
-                            max-width="320"
-                          >
-                            {{ t('businessTrip.list.departurePassedHint') }}
-                          </VTooltip>
-                        </VChip>
-                      </div>
+                        <VIcon
+                          icon="tabler-chevron-down"
+                          size="16"
+                        />
+                      </button>
                     </template>
 
                     <VList>
@@ -1958,10 +1921,13 @@ onMounted(async () => {
                             icon="tabler-ban"
                             :size="20"
                             class="me-3"
+                            color="error"
                           />
                         </template>
 
-                        <VListItemTitle>{{ t('businessTrip.menu.cancel') }}</VListItemTitle>
+                        <VListItemTitle class="text-error">
+                          {{ t('businessTrip.menu.cancel') }}
+                        </VListItemTitle>
                       </VListItem>
 
                       <VListItem
@@ -1978,30 +1944,63 @@ onMounted(async () => {
                           />
                         </template>
 
-                        <VListItemTitle>{{ t('businessTrip.menu.delete') }}</VListItemTitle>
+                        <VListItemTitle class="text-error">
+                          {{ t('businessTrip.menu.delete') }}
+                        </VListItemTitle>
                       </VListItem>
                     </VList>
                   </VMenu>
+
+                  <div
+                    v-if="penandaBaris(row)"
+                    class="text-caption font-weight-medium"
+                    :class="penandaBaris(row)?.warna ? `text-${penandaBaris(row)?.warna}` : 'text-medium-emphasis'"
+                  >
+                    <TruncatedText
+                      tag="div"
+                      :text="penandaBaris(row)?.teks"
+                    />
+
+                    <VTooltip
+                      v-if="penandaBaris(row)?.petunjuk"
+                      activator="parent"
+                      location="top"
+                      max-width="320"
+                    >
+                      {{ penandaBaris(row)?.petunjuk }}
+                    </VTooltip>
+                  </div>
                 </td>
 
-                <td>
-                  <div class="font-weight-medium">
-                    {{ row.employee_name }}
-                  </div>
+                <td class="dt-lebar">
+                  <TruncatedText
+                    tag="div"
+                    class="font-weight-medium"
+                    :text="row.employee_name"
+                  />
 
-                  <div class="text-caption text-medium-emphasis">
-                    {{ [row.department_name, row.position_name].filter(Boolean).join(' · ') || '-' }}
-                  </div>
+                  <TruncatedText
+                    tag="div"
+                    class="text-caption text-medium-emphasis"
+                    :text="[row.department_name, row.position_name].filter(Boolean).join(' · ') || '-'"
+                  />
                 </td>
 
-                <td>{{ row.destination }}</td>
+                <td class="dt-kiri">
+                  <TruncatedText
+                    tag="div"
+                    :text="row.destination"
+                  />
 
-                <td>{{ periodText(row) }}</td>
+                  <TruncatedText
+                    tag="div"
+                    class="text-caption text-medium-emphasis"
+                    :text="`${periodText(row)} · ${t('businessTrip.days', { count: row.duration_days })}`"
+                  />
+                </td>
 
-                <td>{{ t('businessTrip.days', { count: row.duration_days }) }}</td>
-
-                <td>
-                  <div class="d-flex flex-column align-start gap-1">
+                <td class="dt-status">
+                  <div class="dt-deret">
                     <VChip
                       size="small"
                       variant="tonal"
@@ -2028,9 +2027,12 @@ onMounted(async () => {
                 </td>
               </tr>
 
-              <tr v-if="!loading && !visibleRows.length">
+              <tr
+                v-if="!loading && !visibleRows.length"
+                class="dt-baris-kosong"
+              >
                 <td
-                  colspan="7"
+                  colspan="5"
                   class="text-center text-medium-emphasis py-6"
                 >
                   {{ t('businessTrip.list.empty') }}
@@ -2065,6 +2067,7 @@ onMounted(async () => {
     -->
     <VDialog
       v-model="detailDialog"
+      :fullscreen="$vuetify.display.xs"
       max-width="1080"
       scrollable
     >
@@ -2738,12 +2741,6 @@ onMounted(async () => {
 </template>
 
 <style scoped>
-/* Tabelnya lebar; yang boleh menggeser hanya tabelnya, bukan seluruh halaman. */
-
-.bt-table-scroll {
-  overflow-x: auto;
-}
-
 .bt-signature-wrapper {
   border: 1px dashed rgba(var(--v-border-color), 0.5);
   border-radius: 8px;
@@ -2756,10 +2753,6 @@ onMounted(async () => {
   block-size: 100%;
   inline-size: 100%;
   touch-action: none;
-}
-
-.bt-number-action {
-  cursor: pointer;
 }
 
 /*

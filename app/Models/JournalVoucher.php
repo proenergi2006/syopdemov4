@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\HasRevisions;
+use App\Support\DocumentChainGuard;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -22,7 +24,15 @@ use Illuminate\Support\Facades\Crypt;
  */
 class JournalVoucher extends Model
 {
-    use HasFactory, SoftDeletes;
+    /*
+    | HasRevisions: relasi revisions/openRevision beserta pemotret isinya.
+    |
+    | Wajib ada sebelum DocumentRevisionService menyentuh dokumen ini --
+    | tutup() dan kembalikan() memanggil openRevision() apa adanya. Tanpa
+    | trait ini, mengajukan Jurnal Umum gagal dengan BadMethodCallException,
+    | bukan dengan pesan yang bisa dibaca siapa pun.
+    */
+    use HasFactory, HasRevisions, SoftDeletes;
 
     public const STATUS_DRAFT = 'DRAFT';
     public const STATUS_IN_PROGRESS = 'IN PROGRESS';
@@ -48,10 +58,19 @@ class JournalVoucher extends Model
      * journal_vouchers_voucher_number_unique dan journal_vouchers_source_unique
      * -- lihat migrasi 2026_12_15_160000.
      */
-    public const STATUS_MELEPAS = [
-        self::STATUS_REJECTED,
-        self::STATUS_CANCELLED,
-    ];
+    /**
+     * Status yang melepaskan dokumen sumbernya.
+     *
+     * Sejak 22 Desember 2026 nilainya diambil dari DocumentChainGuard, bukan
+     * dieja ulang di sini: "voucher ini sudah tidak menahan apa-apa" dan
+     * "dokumen ini tidak lagi menahan dokumen bawahnya" adalah pertanyaan
+     * yang sama, dan dua salinan akan berpisah jalan begitu status baru
+     * ditambahkan di salah satunya.
+     *
+     * Namanya TIDAK diubah: ia dibaca tiga tempat, dan di sana yang dimaksud
+     * memang "melepaskan sumbernya", bukan "sudah mati".
+     */
+    public const STATUS_MELEPAS = DocumentChainGuard::DEAD_STATUSES;
 
     protected $table = 'journal_vouchers';
 
@@ -59,6 +78,18 @@ class JournalVoucher extends Model
         'voucher_number',
         'date',
         'branch',
+
+        /*
+        | Nama cabang yang dikirim ke Accurate (branchName pada
+        | journal-voucher/save.do). Diketik sendiri dan tidak diturunkan dari
+        | kolom branch -- lihat migrasi 2026_12_16_110000.
+        */
+        'branch_name',
+
+        /* id baris jurnal di Accurate -- lihat migrasi 2026_12_16_120000. */
+        'accurate_debit_detail_id',
+        'accurate_credit_detail_id',
+
         'department_id',
 
         'document_type',
@@ -168,6 +199,25 @@ class JournalVoucher extends Model
     {
         return $this->hasMany(JournalVoucherApproval::class, 'journal_voucher_id')
             ->orderBy('step_order');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Area untuk pencocokan matriks approval
+    |--------------------------------------------------------------------------
+    | Bentuknya disamakan dengan modul lain supaya satu matriks yang sama bisa
+    | dibaca semuanya. Untuk sekarang module JOURNAL_VOUCHER disetel TIDAK
+    | memakai kondisi matriks, jadi nilai ini belum pernah dibandingkan --
+    | tetapi ia harus sudah benar pada hari sakelarnya dinyalakan.
+    |--------------------------------------------------------------------------
+    */
+    public const HO_BRANCH_ID = 1;
+
+    public function getApprovalAreaType(): string
+    {
+        return (string) $this->branch === (string) self::HO_BRANCH_ID
+            ? 'HO'
+            : 'CABANG';
     }
 
     /*

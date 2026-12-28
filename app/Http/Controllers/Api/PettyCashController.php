@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exports\PettyCashCeilingLedgerExport;
+use App\Exports\PettyCashExport;
 use App\Http\Controllers\Controller;
 use App\Models\Claim;
 use App\Models\ClaimAttachment;
@@ -15,12 +17,16 @@ use App\Services\FundRequest\PettyCash\PettyCashEligibilityService;
 use App\Services\FundRequest\PettyCash\PettyCashLedgerService;
 use App\Services\FundRequest\PettyCash\PettyCashNotificationService;
 use App\Services\FundRequest\PettyCash\PettyCashNumberService;
+use App\Services\FundRequest\PettyCash\PettyCashPrintComposer;
 use App\Services\FundRequest\PrintAttachmentCollector;
 use App\Services\FundRequest\RevisionNotifier;
 use App\Services\FundRequest\RupiahWords;
 use App\Services\FundRequest\PettyCash\PettyCashService;
 use App\Support\DocumentActionScope;
 use App\Support\ModuleApproverCheck;
+use App\Services\OtherPayment\OtherPaymentSourceRegistry;
+use App\Support\DocumentChainGuard;
+use App\Support\OtherPaymentDisbursementGuard;
 use App\Support\PettyCashVisibility;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -32,6 +38,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /*
 |--------------------------------------------------------------------------
@@ -95,6 +102,8 @@ class PettyCashController extends Controller
             'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
             'per_page' => ['nullable', 'integer', 'min:1', 'max:100'],
             'waiting_my_approval' => ['nullable', 'boolean'],
+            'waiting_my_receipt' => ['nullable', 'boolean'],
+            'without_other_payment' => ['nullable', 'boolean'],
         ]);
 
         $context = PettyCashVisibility::context($user, 'petty_cash.view');
@@ -109,6 +118,145 @@ class PettyCashController extends Controller
             self::TABEL_APPROVAL,
         );
 
+        $this->terapkanPenyaringDaftar($query, $validated, $request, $user, $context);
+
+        $halaman = $query
+            ->orderByDesc('date')
+            ->orderByDesc('id')
+            ->paginate($validated['per_page'] ?? 15);
+
+        return response()->json([
+            'success' => true,
+            'data' => $halaman->through(fn (PettyCash $row) => $this->baris($row, $user)),
+            'meta' => [
+                'scope' => $context['scope'],
+
+                /*
+                | Cabang tempat akun ini boleh MENGAJUKAN petty cash. Dipakai
+                | frontend untuk memutuskan tombol "Buat" perlu ditampilkan
+                | atau tidak -- memegang permission saja tidak cukup,
+                | cabangnya harus punya plafon hidup.
+                */
+                'create_branch_ids' => $this->kelayakan->createBranchIds($user)->all(),
+
+                /*
+                | Cabang yang kas kecilnya sudah hidup. Dikirim supaya layar
+                | bisa menjelaskan sendiri kenapa tombol "Buat" tidak ada:
+                | memegang permission saja tidak cukup, dan pengguna tidak
+                | punya cara lain mengetahui cabang mana yang sudah bisa.
+                */
+                'ceiling_branches' => PettyCashCeiling::query()
+                    ->where('is_active', true)
+                    ->with('branchData:id,nama_cabang')
+                    ->get()
+                    ->map(fn ($plafon) => $plafon->branchData?->nama_cabang)
+                    ->filter()
+                    ->values()
+                    ->all(),
+
+                'abilities' => [
+                    /*
+                    | Penentu perlu-tidaknya saringan "hanya yang menunggu
+                    | approval saya" ditampilkan.
+                    |
+                    | Bagi yang tidak pernah menyetujui apa pun di modul ini
+                    | -- pemohon, Finance, GA -- saringan itu hanya tombol
+                    | yang selalu mengosongkan daftar. Yang menyalakannya
+                    | akan mengira datanya hilang, bukan mengira dirinya
+                    | memang bukan penyetuju.
+                    */
+                    'is_approver' => ModuleApproverCheck::isApprover(
+                        $user,
+                        self::TABEL_APPROVAL,
+                    ),
+
+                    /*
+                    | Penentu tampilnya saringan "menunggu saya ambil
+                    | uangnya".
+                    |
+                    | Bukan izin -- mengambil uang petty cash memang tidak
+                    | punya izin tersendiri. Pertanyaannya "apakah orang ini
+                    | pernah berdiri sebagai pemilik uang di modul ini", dan
+                    | jawabannya diambil dari dokumen yang sudah ada, bukan
+                    | dari matriks. Bagi yang belum pernah, saringan itu
+                    | hanya tombol yang selalu mengosongkan daftar.
+                    |
+                    | Statusnya TIDAK disaring di sini, dan itu disengaja.
+                    | Dokumen yang sudah diterima pun membuktikan orangnya
+                    | memang pemilik uang di modul ini; menuntut APPROVED
+                    | akan membuat saringannya muncul lalu hilang lagi begitu
+                    | uangnya diambil -- tepat ketika orangnya baru belajar
+                    | memakainya, dan ia akan mengira layarnya rusak.
+                    |
+                    | Yang dijawab "berhak atau tidak", bukan "ada kerjaan
+                    | atau tidak". Saringan yang kosong hari ini tetap
+                    | saringan yang benar bagi orang ini; saringan yang tidak
+                    | pernah ada baginya yang keliru.
+                    */
+                    'is_money_receiver' => PettyCash::query()
+                        ->where(function ($q) use ($user): void {
+                            $q->where('claim_requester_id', $user->id)
+                                ->orWhere('created_by', $user->id);
+                        })
+                        ->exists(),
+
+                    /*
+                    | Penentu tampilnya saringan "belum dijadikan Other
+                    | Payment".
+                    |
+                    | Ini JUSTRU izin, bukan jejak dokumen: yang memakainya
+                    | PIC yang akan menerbitkan vouchernya, dan pada hari
+                    | pertama ia belum pernah membuat satu pun. Gerbang
+                    | berbasis jejak akan menyembunyikan saringan justru dari
+                    | orang yang paling membutuhkannya.
+                    |
+                    | Tetapi izin saja TIDAK cukup, dan jawabannya tidak
+                    | disimpulkan di sini: OtherPaymentSourceRegistry::
+                    | bolehMengangkat() memakai tersediaUntuk() yang SAMA
+                    | dengan pengisi pilihan jenis dokumen di formulir Other
+                    | Payment. Akun yang jenis PETTY_CASH-nya tidak tersedia
+                    | akan membuka formulir itu dan tidak menemukan
+                    | pilihannya -- saringan yang menawarkan pekerjaan
+                    | semacam itu lebih buruk daripada saringan yang tidak
+                    | ada.
+                    */
+                    'can_create_other_payment' => app(OtherPaymentSourceRegistry::class)
+                        ->bolehMengangkat('PETTY_CASH', $user),
+                ],
+            ],
+        ], 200);
+    }
+
+    /**
+     * Kueri daftar beserta seluruh hitungan yang menempel padanya.
+     *
+     * Dipakai DUA KALI: memuat daftarnya, dan menyegarkan satu baris sesudah
+     * tindakan. Keduanya wajib menghasilkan bentuk yang sama persis --
+     * baris hasil tindakan yang kehilangan claim_attachment_count akan
+     * membuat tombol Cetak di baris itu berhenti menanyakan lampirannya,
+     * dan kejanggalan seperti itu hanya muncul pada satu baris di antara
+     * dua puluh lima.
+     */
+    /*
+    |--------------------------------------------------------------------------
+    | Penyaring daftar
+    |--------------------------------------------------------------------------
+    | Diangkat dari index() supaya export memakai penyaring yang SAMA, bukan
+    | salinannya. Dua salinan akan berpisah jalan pada suntingan berikutnya,
+    | dan selisihnya muncul sebagai berkas yang isinya tidak sama dengan yang
+    | terlihat di layar -- tanpa galat apa pun yang menunjukkannya.
+    |
+    | $context dibutuhkan "menunggu approval saya": ia memeriksa role apa saja
+    | yang dipegang orangnya, dan cakupan itu sudah dihitung pemanggilnya.
+    |--------------------------------------------------------------------------
+    */
+    private function terapkanPenyaringDaftar(
+        $query,
+        array $validated,
+        Request $request,
+        $user,
+        array $context,
+    ): void {
         if (!empty($validated['search'])) {
             $cari = '%' . $validated['search'] . '%';
 
@@ -165,70 +313,282 @@ class PettyCashController extends Controller
             );
         }
 
-        $halaman = $query
-            ->orderByDesc('date')
-            ->orderByDesc('id')
-            ->paginate($validated['per_page'] ?? 15);
+        /*
+        | "Hanya yang menunggu saya mengambil uangnya."
+        |
+        | Syaratnya SAMA PERSIS dengan can.receive: sudah disetujui penuh,
+        | uangnya milik orang ini (pemohon claim-nya atau perwakilannya), dan
+        | vouchernya sudah terbit. Saringan yang lebih longgar daripada
+        | tombolnya akan menampilkan baris tanpa tombol apa pun -- dan yang
+        | menyalakannya justru sedang mencari pekerjaan yang bisa ia kerjakan.
+        |
+        | Penahan vouchernya dibaca lewat sakelar yang sama dengan
+        | menungguVoucher(): kalau penahannya dimatikan, saringan ini harus
+        | ikut melonggar, bukan tetap menyembunyikan dokumen yang tombolnya
+        | justru sudah hidup.
+        */
+        if ($request->boolean('waiting_my_receipt')) {
+            $query->where(self::TABEL . '.status', PettyCash::STATUS_APPROVED)
+                ->where(function ($q) use ($user): void {
+                    $q->where(self::TABEL . '.claim_requester_id', $user->id)
+                        ->orWhere(self::TABEL . '.created_by', $user->id);
+                });
 
-        return response()->json([
-            'success' => true,
-            'data' => $halaman->through(fn (PettyCash $row) => $this->baris($row, $user)),
-            'meta' => [
-                'scope' => $context['scope'],
-
+            if (config('other_payment.require_voucher_before_petty_cash_receive', true)) {
                 /*
-                | Cabang tempat akun ini boleh MENGAJUKAN petty cash. Dipakai
-                | frontend untuk memutuskan tombol "Buat" perlu ditampilkan
-                | atau tidak -- memegang permission saja tidak cukup,
-                | cabangnya harus punya plafon hidup.
+                | Syaratnya dibaca dari penjaganya, bukan ditulis ulang di
+                | sini. Ia menuntut vouchernya APPROVED, dan saringan yang
+                | lebih longgar akan menampilkan baris tanpa tombol apa pun.
                 */
-                'create_branch_ids' => $this->kelayakan->createBranchIds($user)->all(),
+                $query->whereIn(
+                    self::TABEL . '.id',
+                    OtherPaymentDisbursementGuard::liveVoucherSourceIds('PETTY_CASH'),
+                );
+            }
+        }
 
-                /*
-                | Cabang yang kas kecilnya sudah hidup. Dikirim supaya layar
-                | bisa menjelaskan sendiri kenapa tombol "Buat" tidak ada:
-                | memegang permission saja tidak cukup, dan pengguna tidak
-                | punya cara lain mengetahui cabang mana yang sudah bisa.
-                */
-                'ceiling_branches' => PettyCashCeiling::query()
-                    ->where('is_active', true)
-                    ->with('branchData:id,nama_cabang')
-                    ->get()
-                    ->map(fn ($plafon) => $plafon->branchData?->nama_cabang)
-                    ->filter()
-                    ->values()
-                    ->all(),
-
-                'abilities' => [
-                    /*
-                    | Penentu perlu-tidaknya saringan "hanya yang menunggu
-                    | approval saya" ditampilkan.
-                    |
-                    | Bagi yang tidak pernah menyetujui apa pun di modul ini
-                    | -- pemohon, Finance, GA -- saringan itu hanya tombol
-                    | yang selalu mengosongkan daftar. Yang menyalakannya
-                    | akan mengira datanya hilang, bukan mengira dirinya
-                    | memang bukan penyetuju.
-                    */
-                    'is_approver' => ModuleApproverCheck::isApprover(
-                        $user,
-                        self::TABEL_APPROVAL,
-                    ),
-                ],
-            ],
-        ], 200);
+        /*
+        | "Belum dijadikan Other Payment."
+        |
+        | Dipakai PIC yang menerbitkan vouchernya: dari daftar petty cash, mana
+        | saja yang masih menunggu dibuatkan.
+        |
+        | Syaratnya DISETUJUI PENUH dan belum dipegang voucher yang hidup --
+        | sama persis dengan OtherPaymentSourceRegistry::eligibleQuery(), sebab
+        | inilah daftar yang akan ditawarkan formulir Other Payment. Saringan
+        | yang lebih longgar menampilkan dokumen yang tidak akan ia temukan di
+        | formulirnya, dan yang lebih ketat menyembunyikan pekerjaan.
+        |
+        | DRAFT dan IN PROGRESS sengaja tidak ikut walau "belum ada
+        | vouchernya" juga benar bagi mereka: keduanya memang belum waktunya,
+        | dan menampilkannya di saringan ini membuat PIC menunggu dokumen yang
+        | approval-nya belum selesai.
+        |
+        | SENGAJA TIDAK MEMAKAI liveVoucherSourceIds(). Penjaga itu kini
+        | menuntut vouchernya APPROVED, dan saringan ini justru harus
+        | menganggap voucher DRAFT pun sudah "dijadikan Other Payment" --
+        | petty cash yang vouchernya masih diproses tidak boleh ditawarkan
+        | lagi kepada PIC, sebab formulirnya juga tidak akan menawarkannya.
+        | Syarat di sini milik eligibleQuery(), bukan milik penahan uang.
+        */
+        if ($request->boolean('without_other_payment')) {
+            $query->where(self::TABEL . '.status', PettyCash::STATUS_APPROVED)
+                ->whereNotIn(self::TABEL . '.id', function ($sub): void {
+                    $sub->select('source_id')
+                        ->from('other_payment_sources')
+                        ->where('document_type', 'PETTY_CASH')
+                        ->whereNull('released_at');
+                });
+        }
     }
 
-    /**
-     * Kueri daftar beserta seluruh hitungan yang menempel padanya.
-     *
-     * Dipakai DUA KALI: memuat daftarnya, dan menyegarkan satu baris sesudah
-     * tindakan. Keduanya wajib menghasilkan bentuk yang sama persis --
-     * baris hasil tindakan yang kehilangan claim_attachment_count akan
-     * membuat tombol Cetak di baris itu berhenti menanyakan lampirannya,
-     * dan kejanggalan seperti itu hanya muncul pada satu baris di antara
-     * dua puluh lima.
-     */
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel
+    |--------------------------------------------------------------------------
+    | Mengikuti pola FPU, Claim, Other Payment, dan Jurnal Umum: satu rute GET
+    | yang mengirim berkas xlsx, isinya tepat baris yang sedang terlihat di
+    | layar.
+    |
+    | Izin export berdiri sendiri (petty_cash.export) dan TIDAK memakai
+    | cakupan. Yang menentukan ISI berkas adalah PettyCashVisibility yang sama
+    | persis dengan daftar; izin ini hanya menjawab "boleh menarik data keluar
+    | atau tidak", bukan "boleh melihat data siapa".
+    |--------------------------------------------------------------------------
+    */
+    public function exportExcel(Request $request)
+    {
+        try {
+            $user = $request->user();
+
+            if (! $user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_messages.export.forbidden_view'),
+                ], 401);
+            }
+
+            /*
+            | Bahasa judul kolomnya mengikuti layar yang memintanya. Di sini
+            | setLocale() memang dipakai -- berbeda dengan cetakan PDF yang
+            | memakai trans($kunci, [], $bahasa) -- karena judul kolom dibentuk
+            | kelas export yang dipanggil Maatwebsite jauh di luar jangkauan
+            | controller, dan menitipkan bahasa ke setiap __() di sana berarti
+            | melewatkan satu parameter melalui empat lapis.
+            |
+            | Aman karena permintaan ini tidak membentuk apa pun selain berkas
+            | itu: tidak ada notifikasi, tidak ada pesan tersimpan.
+            */
+            $bahasa = strtolower(trim((string) $request->query('lang', 'id')));
+
+            if (! in_array($bahasa, ['id', 'en'], true)) {
+                $bahasa = 'id';
+            }
+
+            app()->setLocale($bahasa);
+
+            /*
+            | DUA GERBANG, dan keduanya wajib.
+            |
+            | Izin view lebih dulu, syarat yang sama persis dengan index().
+            | Tanpa ia, akun yang memegang izin export tetapi TIDAK memegang
+            | izin view tetap menerima berkasnya: PettyCashVisibility
+            | meloloskan dokumen yang namanya tercantum pada rantai
+            | approval-nya bahkan ketika cakupannya sempit -- kelonggaran yang
+            | memang disengaja, supaya penyetuju bisa membuka dokumen yang
+            | harus ia putuskan.
+            |
+            | Di daftar kelonggaran itu tidak pernah terpakai karena index()
+            | menolaknya lebih dulu di gerbang view.
+            */
+            if (! $user->hasPermission('petty_cash.view')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_messages.export.forbidden_view'),
+                ], 403);
+            }
+
+            if (! $user->hasPermission('petty_cash.export')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_messages.export.forbidden'),
+                ], 403);
+            }
+
+            /*
+            | Penyaringnya divalidasi dengan aturan yang SAMA PERSIS dengan
+            | daftar. Tanpa validasi, tanggal berisi teks sembarang akan
+            | sampai ke whereDate() dan menggagalkan permintaannya dengan
+            | galat basis data, bukan dengan pesan yang bisa dibaca orang.
+            |
+            | per_page dan page sengaja tidak ada: export tidak berhalaman.
+            */
+            $validated = $request->validate([
+                'search' => ['nullable', 'string', 'max:100'],
+                'status' => ['nullable', 'string', 'max:30'],
+                'branch' => ['nullable', 'integer'],
+                'department' => ['nullable', 'integer'],
+                'date_from' => ['nullable', 'date'],
+                'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+                'waiting_my_approval' => ['nullable', 'boolean'],
+                'waiting_my_receipt' => ['nullable', 'boolean'],
+                'without_other_payment' => ['nullable', 'boolean'],
+                'lang' => ['nullable', 'string', 'max:5'],
+            ]);
+
+            $context = PettyCashVisibility::context($user, 'petty_cash.view');
+
+            $query = PettyCash::query()->with([
+                'branchData:id,nama_cabang,inisial_cabang',
+                'departmentData:id,kode,nama',
+                'creator:id,name',
+                'claimRequester:id,name',
+
+                /*
+                | displayClaimLinks, bukan activeClaimLinks: dokumen yang
+                | ditolak atau dibatalkan sudah melepaskan claim-claimnya, dan
+                | justru dokumen itu yang paling sering ditanyakan di laporan.
+                | Alasannya sama persis dengan sourcesRiwayat di Other Payment.
+                */
+                'displayClaimLinks.claim:id,claim_number,date,subject',
+            ]);
+
+            PettyCashVisibility::apply(
+                $query,
+                $user,
+                $context,
+                self::TABEL,
+                self::TABEL_APPROVAL,
+            );
+
+            $this->terapkanPenyaringDaftar($query, $validated, $request, $user, $context);
+
+            $data = $query
+                ->orderByDesc('date')
+                ->orderByDesc('id')
+                ->get();
+
+            $namaBerkas = __('petty_cash_messages.export.filename')
+                . '_' . now()->format('Ymd_His')
+                . '.xlsx';
+
+            return Excel::download(
+                new PettyCashExport($data, $this->petaDokumenTerhubung($data)),
+                $namaBerkas,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('[PETTY CASH] Export excel error', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'request' => $request->all(),
+                'user_id' => $request->user()?->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('petty_cash_messages.export.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dokumen yang MENARIK petty cash ini
+    |--------------------------------------------------------------------------
+    | Petty Cash berdiri di tengah: ke belakang ia memegang claim-claim, ke
+    | depan ia ditarik dokumen lain. Arah ke depan TIDAK punya relasi di
+    | modelnya, jadi dipetakan di sini.
+    |
+    | Dua kueri untuk SELURUH halaman, bukan dua kueri per baris. Tanpa ini
+    | export 200 dokumen menembakkan 400 kueri -- berkasnya tetap benar, tapi
+    | permintaannya berhenti di batas waktu sebelum berkasnya jadi.
+    |
+    | Yang sudah dilepas (released_at terisi) sengaja diabaikan: voucher atau
+    | top up yang ditolak sudah melepaskan dokumen ini, dan menyebutnya di
+    | kolom "Nomor Other Payment" akan terbaca seolah-olah uangnya sudah
+    | keluar lewat voucher itu.
+    |--------------------------------------------------------------------------
+    */
+    private function petaDokumenTerhubung($data): array
+    {
+        $ids = collect($data)->pluck('id')->filter()->unique()->values()->all();
+
+        if ($ids === []) {
+            return [];
+        }
+
+        $peta = [];
+
+        $voucher = DB::table('other_payment_sources as ops')
+            ->join('other_payments as op', 'op.id', '=', 'ops.other_payment_id')
+            ->whereIn('ops.source_id', $ids)
+            ->where('ops.document_type', 'PETTY_CASH')
+            ->whereNull('ops.released_at')
+            ->whereNull('op.deleted_at')
+            ->get(['ops.source_id', 'op.other_payment_number']);
+
+        foreach ($voucher as $satu) {
+            $peta[(int) $satu->source_id]['other_payment'][] = $satu->other_payment_number;
+        }
+
+        $topup = DB::table('petty_cash_topup_items as item')
+            ->join('petty_cash_topups as topup', 'topup.id', '=', 'item.petty_cash_topup_id')
+            ->whereIn('item.petty_cash_id', $ids)
+            ->whereNull('item.released_at')
+            ->whereNull('topup.deleted_at')
+            ->get(['item.petty_cash_id', 'topup.topup_number']);
+
+        foreach ($topup as $satu) {
+            $peta[(int) $satu->petty_cash_id]['topup'][] = $satu->topup_number;
+        }
+
+        return $peta;
+    }
+
     private function kueriDaftar(): \Illuminate\Database\Eloquent\Builder
     {
         return PettyCash::query()
@@ -617,34 +977,27 @@ class PettyCashController extends Controller
             ], 403);
         }
 
-        $validated = $request->validate([
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
-            'entry_type' => ['nullable', 'string', 'max:30'],
-        ]);
+        $validated = $request->validate($this->aturanPenyaringMutasi([
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:1000'],
+        ]));
 
         try {
-            $plafon = PettyCashCeiling::query()
-                ->with('branchData:id,nama_cabang')
-                ->whereKey(Crypt::decryptString($publicId))
-                ->first();
+            $plafon = $this->plafonSaldoTerlihat($publicId, $user);
         } catch (DecryptException) {
             return $this->tidakDitemukan();
         }
 
-        $cabangBoleh = $this->kelayakan->balanceBranchIds($user);
-
-        if (!$plafon || !$cabangBoleh->contains((int) $plafon->branch_id)) {
+        if (!$plafon) {
             return $this->tidakDitemukan();
         }
 
-        $halaman = $plafon->ledgers()
-            ->with('creator:id,name')
-            ->when(
-                !empty($validated['entry_type']),
-                fn ($q) => $q->where('entry_type', strtoupper($validated['entry_type'])),
-            )
+        $kueri = $plafon->ledgers()->with('creator:id,name');
+
+        $this->terapkanPenyaringMutasi($kueri, $validated);
+
+        $halaman = $kueri
             ->orderByDesc('id')
-            ->paginate($validated['per_page'] ?? 25);
+            ->paginate($validated['per_page'] ?? 5);
 
         /*
         | Nomor dokumennya dikumpulkan sekali untuk seluruh halaman. Lihat
@@ -673,6 +1026,200 @@ class PettyCashController extends Controller
                 'from' => $halaman->firstItem() ?? 0,
             ],
         ], 200);
+    }
+
+    /**
+     * Plafon yang saldonya boleh dilihat akun ini, atau null.
+     *
+     * Dipakai bersama ceilingLedger() dan exportCeilingLedger() supaya
+     * keduanya menjawab "tidak ditemukan" pada plafon yang sama persis.
+     * Disalin ke keduanya, batas cabangnya akan berpisah jalan pada
+     * suntingan berikutnya -- dan yang berpisah di sini adalah batas siapa
+     * boleh melihat uang cabang mana.
+     *
+     * @throws DecryptException
+     */
+    private function plafonSaldoTerlihat(string $publicId, $user): ?PettyCashCeiling
+    {
+        $plafon = PettyCashCeiling::query()
+            ->with([
+                'branchData:id,nama_cabang,inisial_cabang',
+                'departmentData:id,kode,nama',
+            ])
+            ->whereKey(Crypt::decryptString($publicId))
+            ->first();
+
+        if (!$plafon) {
+            return null;
+        }
+
+        $cabangBoleh = $this->kelayakan->balanceBranchIds($user);
+
+        return $cabangBoleh->contains((int) $plafon->branch_id) ? $plafon : null;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Aturan dan penerapan saringan buku mutasi
+    |--------------------------------------------------------------------------
+    | Kembar dengan yang ada di PettyCashCeilingController: dua endpoint
+    | membaca satu buku yang sama, dan keduanya harus menyaringnya dengan
+    | cara yang sama. Dipakai bersama ceilingLedger() dan
+    | exportCeilingLedger(), bukan disalin ke keduanya.
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * @param  array<string, mixed>  $tambahan
+     * @return array<string, mixed>
+     */
+    private function aturanPenyaringMutasi(array $tambahan = []): array
+    {
+        return array_merge([
+            'entry_type' => ['nullable', 'string', 'max:30'],
+        ], $tambahan);
+    }
+
+    /**
+     * Jenisnya diterima APA ADANYA, tidak dicocokkan ke daftar yang dikenal.
+     *
+     * Jenis yang kelak dicabut dari kode tetap punya barisnya di buku mutasi,
+     * dan menolak kodenya di saringan berarti baris itu tidak bisa dicari
+     * siapa pun lagi.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function terapkanPenyaringMutasi($kueri, array $validated): void
+    {
+        if (! empty($validated['entry_type'])) {
+            $kueri->where('entry_type', strtoupper(trim((string) $validated['entry_type'])));
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel buku mutasi, dari panel saldo
+    |--------------------------------------------------------------------------
+    | Berkasnya sama persis dengan yang diterbitkan layar Master Plafon --
+    | kelas export dan berkas lang yang sama. Yang berbeda hanya pintunya:
+    | di sini gerbangnya petty_cash.view_balance + petty_cash.export_balance
+    | dan batas cabangnya balanceBranchIds(), di sana izin master.
+    |
+    | Sengaja TIDAK menumpang izin master. Panel saldo ada justru karena ADH
+    | cabang tidak memegang izin master mana pun; menuntutnya di sini berarti
+    | orang yang memegang uangnya tidak bisa membawa keluar bukunya sendiri.
+    |
+    | TIDAK BERHALAMAN: berkasnya memuat seluruh mutasi yang lolos saringan.
+    |--------------------------------------------------------------------------
+    */
+    public function exportCeilingLedger(string $publicId, Request $request)
+    {
+        try {
+            $user = $request->user();
+
+            if (! $user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden_view'),
+                ], 401);
+            }
+
+            /*
+            | Bahasa judul kolomnya mengikuti layar yang memintanya. setLocale()
+            | memang dipakai di sini -- judul kolom dibentuk kelas export yang
+            | dipanggil Maatwebsite jauh di luar jangkauan controller.
+            */
+            $bahasa = strtolower(trim((string) $request->query('lang', 'id')));
+
+            if (! in_array($bahasa, ['id', 'en'], true)) {
+                $bahasa = 'id';
+            }
+
+            app()->setLocale($bahasa);
+
+            /*
+            | DUA GERBANG, dan keduanya wajib. Izin melihat saldo lebih dulu,
+            | syarat yang sama persis dengan ceilingLedger(): tanpa ia, akun
+            | yang memegang izin export tetapi tidak boleh melihat saldo tetap
+            | menerima berkasnya.
+            */
+            if (! $this->kelayakan->canViewBalance($user)) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden_view'),
+                ], 403);
+            }
+
+            if (! $user->hasPermission('petty_cash.export_balance')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden'),
+                ], 403);
+            }
+
+            /* Aturannya SAMA PERSIS dengan ceilingLedger(), tanpa per_page dan page. */
+            $validated = $request->validate($this->aturanPenyaringMutasi([
+                'lang' => ['nullable', 'string', 'max:5'],
+            ]));
+
+            try {
+                $plafon = $this->plafonSaldoTerlihat($publicId, $user);
+            } catch (DecryptException) {
+                return $this->tidakDitemukan();
+            }
+
+            if (!$plafon) {
+                return $this->tidakDitemukan();
+            }
+
+            $kueri = $plafon->ledgers()->with('creator:id,name');
+
+            $this->terapkanPenyaringMutasi($kueri, $validated);
+
+            $mutasi = $kueri->orderByDesc('id')->get();
+
+            /*
+            | Nomor dokumen di balik tiap baris, satu kueri untuk seluruhnya.
+            | Lihat PettyCashLedgerService::referenceNumbers().
+            */
+            $nomor = $this->ledger->referenceNumbers($mutasi);
+
+            $baris = $mutasi->map(fn ($m) => (object) [
+                'entry_type' => $m->entry_type,
+                'amount' => (float) $m->amount,
+                'balance_after' => (float) $m->balance_after,
+                'reference_type' => $m->reference_type,
+                'reference_id' => $m->reference_id,
+                'notes' => $m->notes,
+                'created_by' => $m->creator?->name,
+                'created_at' => $m->created_at,
+            ]);
+
+            $namaBerkas = __('petty_cash_ceiling_messages.export.filename')
+                . '_' . now()->format('Ymd_His')
+                . '.xlsx';
+
+            return Excel::download(
+                new PettyCashCeilingLedgerExport($plafon, $baris, $nomor),
+                $namaBerkas,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('[PETTY CASH] Export buku mutasi error', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'request' => $request->all(),
+                'user_id' => $request->user()?->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('petty_cash_ceiling_messages.export.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
     }
 
     /*
@@ -734,8 +1281,9 @@ class PettyCashController extends Controller
     |
     | YANG DITAWARKAN DIBATASI SCOPE petty_cash.create. Claim sendiri selalu;
     | claim orang lain hanya bila scope-nya mencakup department atau cabang,
-    | DAN pemohonnya bukan role level 1 -- jajaran staf wajib mengajukan
-    | sendiri karena uangnya nanti ia sendiri yang menyatakan sudah diterima.
+    | DAN pemohonnya bukan role level 1 atau 2 -- jajaran staf sampai supervisor
+    | wajib mengajukan sendiri karena uangnya nanti ia sendiri yang menyatakan
+    | sudah diterima.
     |
     | Bukan penyaring kenyamanan: penerimaan uang tidak menuntut permission
     | apa pun, hanya kepemilikan dokumennya. Jadi apa pun yang muncul di
@@ -1730,6 +2278,18 @@ class PettyCashController extends Controller
     | pembuat formulirnya yang boleh mewakilkannya saat pemohon tidak masuk --
     | tanpa pintu kedua itu, dokumennya menggantung dan saldo kas kecil cabang
     | ikut tertahan di dalamnya. Lihat bolehTerimaUang().
+    |
+    | SATU SYARAT LAGI SEJAK 22 DESEMBER 2026: vouchernya harus sudah terbit.
+    |
+    | PIC menerbitkan Other Payment atas dokumen petty cash ini lebih dulu --
+    | itulah dokumen yang dicatat ke Accurate dan yang menjadi dasar pemegang
+    | kas mengeluarkan uang tunainya. Tombol ini yang hidup lebih dulu
+    | mengundang pemohon menyatakan menerima uang yang belum ada di tangannya,
+    | dan begitu dokumennya RECEIVED ia keluar dari daftar yang layak diangkat
+    | sehingga vouchernya tidak akan pernah bisa dibuat.
+    |
+    | Lihat OtherPaymentDisbursementGuard -- aturan dan sakelarnya di sana,
+    | satu rumah bersama penahan FPU dan Claim.
     |--------------------------------------------------------------------------
     */
     public function receive(string $publicId, Request $request): JsonResponse
@@ -1766,6 +2326,35 @@ class PettyCashController extends Controller
                 DB::rollBack();
 
                 return $this->tidakDitemukan();
+            }
+
+            /*
+            | Vouchernya harus sudah terbit.
+            |
+            | Dijawab 422 dengan alasannya, bukan 404: orangnya memang pemilik
+            | dokumen ini dan berhak tahu mengapa tombolnya belum bisa
+            | dipakai. Yang ditahan urutan kerjanya, bukan haknya.
+            |
+            | Dipasang walau can.receive sudah menyaring hal yang sama: bendera
+            | tombol hanya menutup layar, sedangkan pintu ini terbuka bagi
+            | siapa pun yang memanggil endpoint-nya langsung -- termasuk layar
+            | yang barisnya sudah basi karena vouchernya baru saja dibatalkan
+            | orang lain.
+            */
+            $penahanVoucher = OtherPaymentDisbursementGuard::blocking(
+                'PETTY_CASH',
+                (int) $dokumen->id,
+                'petty_cash_messages.receive.needs_other_payment',
+                'other_payment.require_voucher_before_petty_cash_receive',
+            );
+
+            if ($penahanVoucher) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => $penahanVoucher,
+                ], 422);
             }
 
             $hasil = $this->pettyCash->receive($dokumen, $user, $this->bersihkan($validated['notes'] ?? null));
@@ -2032,14 +2621,35 @@ class PettyCashController extends Controller
 
                 /*
                 | Terima uang: tanpa permission, hanya pemohon claim-nya atau
-                | pembuat formulirnya. Lihat receive() dan bolehTerimaUang().
+                | pembuat formulirnya, DAN vouchernya sudah terbit. Lihat
+                | receive() dan bolehTerimaUang().
+                |
+                | Penahan vouchernya ikut di sini, bukan hanya di receive():
+                | selama tombolnya hidup, barisnya ikut berlatar dan
+                | berlencana "siap diambil", dan badge sidebar menghitungnya
+                | sebagai uang yang menunggu diambil. Ketiganya menjanjikan
+                | uang yang belum ada. Alasan hilangnya tidak dibiarkan senyap
+                | -- lihat receive_waiting_voucher di bawah.
                 */
                 'receive' => strtoupper((string) $row->status) === PettyCash::STATUS_APPROVED
-                    && $this->bolehTerimaUang($row, $user),
+                    && $this->bolehTerimaUang($row, $user)
+                    && !$this->menungguVoucher($row),
 
+                /*
+                | Penahan rantai ikut di sini, bukan hanya di endpoint-nya.
+                |
+                | Tombol yang ada tetapi menolak saat ditekan adalah bentuk
+                | kegagalan yang paling membingungkan: kalimatnya tiba setelah
+                | orangnya mengetik alasan pembatalan, dan yang ia simpulkan
+                | bukan "ada dokumen di atasnya" melainkan "sistemnya rusak".
+                |
+                | Syaratnya SAMA PERSIS dengan yang dipakai cancel() --
+                | DocumentChainGuard yang sama, kueri yang sama.
+                */
                 'cancel' => strtoupper((string) $row->status) === PettyCash::STATUS_APPROVED
                     && $user->hasPermission('petty_cash.cancel')
-                    && $this->bolehBeraksi($user, $row, 'petty_cash.cancel'),
+                    && $this->bolehBeraksi($user, $row, 'petty_cash.cancel')
+                    && !$this->ditahanVoucher($row),
 
                 'approve' => strtoupper((string) $row->status) === PettyCash::STATUS_IN_PROGRESS
                     && $this->mesin->getUserCurrentApproval($row, $user) !== null,
@@ -2066,6 +2676,24 @@ class PettyCashController extends Controller
                 'return' => strtoupper((string) $row->status) === PettyCash::STATUS_IN_PROGRESS
                     && $this->mesin->getUserCurrentApproval($row, $user) !== null,
             ],
+
+            /*
+            | KENAPA tombol Terima Uang belum ada.
+            |
+            | Hanya true bagi orang yang memang akan memegang uangnya --
+            | pemohon claim-nya atau perwakilannya -- pada dokumen yang sudah
+            | disetujui penuh tetapi vouchernya belum terbit. Bagi orang lain
+            | selalu false: mereka tidak pernah punya tombol itu, jadi tidak
+            | ada yang perlu dijelaskan.
+            |
+            | Tanpa penanda ini tombolnya lenyap tanpa sebab yang terlihat,
+            | dan yang kehilangannya justru orang yang sedang menunggu
+            | uangnya. Layar memakainya untuk menukar lencana "Siap Diambil"
+            | dengan "Menunggu Voucher", bukan untuk memutuskan apa pun.
+            */
+            'receive_waiting_voucher' => strtoupper((string) $row->status) === PettyCash::STATUS_APPROVED
+                && $this->bolehTerimaUang($row, $user)
+                && $this->menungguVoucher($row),
         ];
     }
 
@@ -2088,6 +2716,17 @@ class PettyCashController extends Controller
     |    memperhitungkan dokumen APPROVED yang belum diterima, dan kas yang
     |    tertahan tidak bisa di-top up.
     |
+    | PINTU KEDUA ITU TIDAK PERLU MEMERIKSA LEVEL SENDIRI, dan itu disengaja.
+    |
+    | Sejak 21 Desember 2026 perwakilan dibatasi level 3 ke atas: claim milik
+    | role level 1 dan 2 tidak bisa dibundel siapa pun selain pemiliknya --
+    | dijaga PettyCashEligibilityService::bolehBundelClaim(), yang dipanggil
+    | ulang di PettyCashService::syncClaims() atas setiap claim yang masuk.
+    | Akibatnya pada dokumen milik staf atau supervisor created_by PASTI sama
+    | dengan claim_requester_id, jadi pintu kedua tidak pernah membuka orang
+    | baru di sana. Yang menentukan batas levelnya satu tempat, bukan dua yang
+    | bisa berpisah jalan pada suntingan berikutnya.
+    |
     | TETAP TANPA PERMISSION. Gerbangnya kepemilikan, bukan wewenang: hanya
     | dua orang ini, dan keduanya memang sudah terlibat pada dokumennya.
     |
@@ -2107,6 +2746,49 @@ class PettyCashController extends Controller
 
         return $pengguna === (int) $row->claim_requester_id
             || $pengguna === (int) $row->created_by;
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Apakah dokumen ini masih menunggu vouchernya
+    |--------------------------------------------------------------------------
+    | Satu pertanyaan, dua pemakai: bendera tombol dan penanda alasannya.
+    | Keduanya harus menjawab sama persis, dan dua salinan akan berpisah jalan
+    | pada suntingan berikutnya -- yang terlihat pengguna adalah lencana
+    | "Menunggu Voucher" yang bertengger di sebelah tombol yang justru sudah
+    | hidup.
+    |
+    | Sakelarnya ikut dibaca lewat blocking(), bukan diperiksa sendiri: kalau
+    | penahannya dimatikan, pertanyaan ini harus menjawab "tidak menunggu" --
+    | bukan menjawab apa adanya lalu tetap menyembunyikan tombolnya.
+    |--------------------------------------------------------------------------
+    */
+    /**
+     * Ada Other Payment yang masih berdiri di atas petty cash ini.
+     *
+     * BEDA dari menungguVoucher(), dan bedanya bukan sepele: yang itu
+     * menuntut voucher APPROVED (uang baru boleh keluar setelah
+     * pengeluarannya ditandatangani), yang ini menerima voucher APA PUN
+     * statusnya (draft pun sudah memegang dokumen ini).
+     *
+     * Akibatnya satu dokumen bisa sekaligus "menunggu Finance" dan "tidak
+     * bisa dibatalkan": vouchernya ada, tetapi belum disetujui.
+     */
+    private function ditahanVoucher(PettyCash $row): bool
+    {
+        return DocumentChainGuard::hasLive(
+            OtherPaymentDisbursementGuard::vouchersHolding('PETTY_CASH', (int) $row->id),
+        );
+    }
+
+    private function menungguVoucher(PettyCash $row): bool
+    {
+        return OtherPaymentDisbursementGuard::blocking(
+            'PETTY_CASH',
+            (int) $row->id,
+            'petty_cash_messages.receive.needs_other_payment',
+            'other_payment.require_voucher_before_petty_cash_receive',
+        ) !== null;
     }
 
     private function bersihkan(?string $teks): ?string
@@ -2154,13 +2836,24 @@ class PettyCashController extends Controller
     | SATU BAHASA SAJA, INDONESIA. Tanpa dialog pilihan bahasa, sama seperti
     | cetakan FPU: dokumen ini dibaca di dalam kantor.
     |
-    | SATU-SATUNYA PILIHAN: MENGGABUNGKAN BUKTI CLAIM-CLAIMNYA.
+    | DUA PILIHAN, DAN KEDUANYA TENTANG CLAIM-CLAIMNYA.
     |
-    | Dan buktinya diambil dari CLAIM, bukan dari petty cash-nya. Petty cash
-    | tidak punya bukti pengeluaran sendiri -- nota dan kuitansinya menempel
+    | with_attachments  menggabungkan BUKTI claim-claimnya -- nota, kuitansi.
+    | with_claims       menggabungkan DOKUMEN claim-claimnya itu sendiri,
+    |                   satu per lembar berikutnya.
+    |
+    | Keduanya mengambil dari CLAIM, bukan dari petty cash-nya. Petty cash
+    | adalah dokumen rangkuman: ia tidak punya bukti pengeluaran sendiri, dan
+    | tidak menerangkan satu pun pengeluaran. Nota dan keterangannya menempel
     | pada claim masing-masing, karena di sanalah uangnya dibelanjakan. Yang
-    | memeriksa cetakan ini mencari nota itu, bukan lampiran dokumen
+    | memeriksa cetakan ini mencari keduanya di sana, bukan di lembar
     | rangkumannya.
+    |
+    | BILA KEDUANYA DIPILIH, buktinya menempel pada claim-nya masing-masing,
+    | BUKAN juga dikumpulkan di belakang rangkumannya. Aturan yang sama
+    | dengan cetakan gabungan Other Payment: mengumpulkannya di dua tempat
+    | berarti kuitansi yang sama tercetak dua kali, dan yang memeriksanya
+    | akan mengira ada dua pengeluaran.
     |--------------------------------------------------------------------------
     */
     public function generatePrintUrl(Request $request, string $publicId): JsonResponse
@@ -2206,6 +2899,10 @@ class PettyCashController extends Controller
 
             if ($request->boolean('with_attachments')) {
                 $pilihan['with_attachments'] = 1;
+            }
+
+            if ($request->boolean('with_claims')) {
+                $pilihan['with_claims'] = 1;
             }
 
             $relativeUrl = URL::temporarySignedRoute(
@@ -2283,15 +2980,41 @@ class PettyCashController extends Controller
                 ?: array_sum(array_column($rincian, 'amount'))
             );
 
+            $denganLampiran = $request->boolean('with_attachments');
+            $denganClaim = $request->boolean('with_claims');
+
+            $blok = $denganClaim
+                ? app(PettyCashPrintComposer::class)->blokClaim($dokumen, $denganLampiran)
+                : [];
+
             /*
-            | Lampiran hanya dibaca kalau memang diminta. Halaman cetak tanpa
-            | lampiran tidak perlu membayar pembacaan berkasnya di disk.
+            | TIDAK ADA SATU PUN CLAIM YANG BISA DISUSUN.
+            |
+            | Terjadi bila claim-claimnya sudah terlepas atau terhapus.
+            | Jalurnya dikembalikan ke cetakan biasa: kerangka gabungan tanpa
+            | satu pun blok hanya menambah judul berkas "+ " yang menggantung
+            | dan akhiran -GABUNG pada berkas yang tidak menggabung apa pun.
+            |
+            | Buktinya memang ikut hilang di sini, dan itu bukan kelalaian:
+            | bukti petty cash SELURUHNYA milik claim-claimnya, dibaca dari
+            | daftar pasangan yang sama. Kalau tidak ada claim yang tersisa,
+            | tidak ada bukti yang bisa dikumpulkan dari mana pun.
             */
-            $lampiran = $request->boolean('with_attachments')
+            if ($denganClaim && $blok === []) {
+                $denganClaim = false;
+            }
+
+            /*
+            | Lampiran hanya dibaca kalau memang diminta, DAN hanya bila
+            | claim-nya tidak ikut dicetak. Halaman cetak tanpa lampiran tidak
+            | perlu membayar pembacaan berkasnya di disk, dan bila claimnya
+            | ikut, buktinya sudah menempel di sana masing-masing.
+            */
+            $lampiran = ($denganLampiran && !$denganClaim)
                 ? $this->lampiranClaimCetak($dokumen)
                 : ['pages' => [], 'others' => []];
 
-            $pdf = Pdf::loadView('pdf.petty-cash', [
+            $dasar = [
                 'pettyCash' => $dokumen,
                 'rincian' => $rincian,
                 'totalAmount' => $totalAmount,
@@ -2301,20 +3024,34 @@ class PettyCashController extends Controller
 
                 'attachmentPages' => $lampiran['pages'],
                 'attachmentOthers' => $lampiran['others'],
-            ])->setPaper('a4', 'portrait');
+            ];
 
             /*
             | Tanpa awalan tambahan: nomornya sendiri sudah berawalan "PC/",
             | jadi "PC-" di depannya menghasilkan PC-PC-HO-26-XII-002.pdf.
             | Awalan dipakai hanya sebagai cadangan, kalau nomornya kosong.
             */
-            return $this->pdfResponse(
-                $pdf->output(),
-                $this->safeFileName(
-                    (string) $dokumen->petty_cash_number,
-                    'PC-' . $dokumen->id,
-                ),
+            $nama = $this->safeFileName(
+                (string) $dokumen->petty_cash_number,
+                'PC-' . $dokumen->id,
             );
+
+            if ($denganClaim) {
+                $pdf = Pdf::loadView('pdf.petty-cash-combined', array_merge($dasar, [
+                    'judul' => trim(
+                        (string) $dokumen->petty_cash_number . ' + '
+                        . collect($blok)->pluck('number')->filter()->implode(' + '),
+                        ' +',
+                    ),
+                    'blokClaim' => $blok,
+                ]))->setPaper('a4', 'portrait');
+
+                return $this->pdfResponse($pdf->output(), $nama . '-GABUNG');
+            }
+
+            $pdf = Pdf::loadView('pdf.petty-cash', $dasar)->setPaper('a4', 'portrait');
+
+            return $this->pdfResponse($pdf->output(), $nama);
         } catch (DecryptException | ModelNotFoundException) {
             return $this->tidakDitemukan();
         } catch (\Throwable $e) {

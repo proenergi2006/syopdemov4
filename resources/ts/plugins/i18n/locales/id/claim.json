@@ -118,7 +118,7 @@
             "invalidFileSize": "\"{name}\" lebih dari 3MB.",
             "invalidFileTitle": "File Tidak Valid",
             "invalidFileType": "\"{name}\" bukan file PDF/JPG/JPEG/PNG.",
-            "itemAttachmentRequired": "Lampiran pada baris {number} wajib diisi minimal satu berkas.",
+            "itemAttachmentRequired": "Baris {number} wajib punya minimal satu lampiran.",
             "itemDateRequired": "Tanggal pada baris {number} wajib diisi.",
             "itemTransactionCategoryRequired": "Baris {number}: keterangan transaksinya belum dipilih.",
             "loadAccessFailed": "Gagal memuat data akses cabang dan department.",
@@ -153,7 +153,7 @@
             "approved": "Disetujui",
             "pending": "Menunggu persetujuan",
             "locked": "Belum bisa dipilih: perdin ini belum disetujui, atau sudah dipakai dokumen lain.",
-            "waitingStep": "Terkunci — menunggu persetujuan tahap {step}: {who}",
+            "waitingStep": "Terkunci, menunggu persetujuan tahap {step}: {who}",
             "someone": "penyetuju berikutnya"
         }
     },
@@ -166,6 +166,30 @@
             "notesLabel": "Catatan (opsional)",
             "notesPlaceholder": "Tulis catatan approval bila perlu",
             "successFallback": "Claim berhasil disetujui."
+        },
+        "bulk": {
+            "clearButton": "Batalkan Pilihan",
+            "partialTitle": "Sebagian gagal diproses",
+            "RECEIVE": {
+                "selectedLabel": "{count} Claim terpilih",
+                "actionButton": "Terima Terpilih",
+                "confirmTitle": "Terima Claim terpilih?",
+                "confirmText": "{count} Claim akan ditandai sudah diterima sekaligus.",
+                "confirmButton": "Ya, terima semua",
+                "loadingTitle": "Menerima {count} Claim...",
+                "successFallback": "Claim terpilih berhasil ditandai diterima.",
+                "failedFallback": "Penerimaan Claim terpilih gagal diproses."
+            },
+            "PAY": {
+                "confirmTitle": "Bayarkan claim terpilih?",
+                "confirmText": "{count} claim akan ditandai sudah dibayarkan sekaligus. Tindakan ini tidak bisa dibatalkan.",
+                "confirmButton": "Ya, bayarkan semua",
+                "loadingTitle": "Membayarkan {count} Claim...",
+                "selectedLabel": "{count} claim terpilih",
+                "actionButton": "Bayarkan Terpilih",
+                "successFallback": "Claim terpilih berhasil dibayarkan.",
+                "failedFallback": "Pembayaran claim terpilih gagal diproses."
+            }
         },
         "cancel": {
             "confirmButton": "Batalkan Claim",
@@ -202,21 +226,44 @@
         },
         "filtersSubtitle": "Saring daftar Claim sesuai kebutuhan Anda.",
         "filtersTitle": "Filter Claim",
+        "financeReject": {
+            "confirmButton": "Tolak Claim",
+            "confirmText": "Claim {number} akan ditolak dan tidak dapat dilanjutkan ke pembayaran.",
+            "confirmTitle": "Tolak Claim ini?",
+            "dialogSubtitle": "Claim yang ditolak di tahap Finance tidak dapat dilanjutkan ke pembayaran. Pemohon akan menerima pemberitahuan beserta alasannya.",
+            "dialogTitle": "Tolak Claim",
+            "failedFallback": "Claim gagal ditolak.",
+            "notesLabel": "Alasan penolakan",
+            "notesPlaceholder": "Jelaskan alasan penolakan",
+            "notesRequired": "Alasan penolakan wajib diisi.",
+            "successFallback": "Claim berhasil ditolak."
+        },
         "menu": {
             "approve": "Setujui",
             "cancel": "Batalkan",
             "delete": "Hapus",
             "edit": "Ubah",
+            "financeReject": "Tolak (Finance)",
             "notPaidBadge": "Belum Dibayarkan",
+            "notReceivedBadge": "Menunggu Diterima",
             "pay": "Tandai Sudah Dibayarkan",
             "pettyCashOnlyBadge": "Lewat Petty Cash",
             "print": "Cetak PDF",
+            "receive": "Terima",
             "reject": "Tolak",
             "submit": "Ajukan",
             "viewDetail": "Lihat Detail",
-            "waitingMyApprovalBadge": "Menunggu approval Anda",
-            "receive": "Terima",
-            "notReceivedBadge": "Menunggu Diterima"
+            "waitingMyApprovalBadge": "Menunggu approval Anda"
+        },
+        "offSchedule": {
+            "dayPlural": "{count} hari",
+            "daySingular": "{count} hari",
+            "earlyMeta": "Dijadwalkan {tanggal}, masih {jarak} lagi.",
+            "earlyTitle": "Dibayarkan lebih awal dari jadwalnya",
+            "lateMeta": "Dijadwalkan {tanggal}, terlambat {jarak}.",
+            "lateTitle": "Sudah melewati jadwal pembayarannya",
+            "noteLabel": "Catatan (opsional)",
+            "placeholder": "Boleh dikosongkan. Misalnya alasan pembayarannya dimajukan atau tertunda."
         },
         "onlyMyApproval": "Hanya yang menunggu approval saya",
         "pay": {
@@ -235,11 +282,18 @@
             "attachmentTitle": "Cetak dokumen",
             "attachmentCount": "Dokumen ini punya {count} lampiran.",
             "attachmentInclude": "Gabungkan lampiran ke dalam satu PDF",
-            "attachmentPdfNotice": "Lampiran berupa gambar akan dimasukkan ke halaman berikutnya, dua per halaman. Lampiran yang sudah berformat PDF tidak bisa digabung — namanya tetap didaftarkan pada halaman terakhir agar bisa dibuka terpisah.",
+            "attachmentPdfNotice": "Lampiran berupa gambar ditambahkan di halaman-halaman berikutnya, dua gambar per halaman. Lampiran berformat PDF tidak bisa digabung, tetapi namanya dicantumkan di halaman terakhir supaya bisa dibuka terpisah.",
             "attachmentConfirm": "Cetak",
             "combineTripInclude": "Satukan dengan dokumen Perjalanan Dinas",
             "combineTripNotice": "Perjalanan Dinas akan dicetak menyusul di belakang dokumen ini, berikut berkas pemesanan GA bila lampiran ikut digabung.",
             "combineTripUnavailable": "Dokumen ini tidak terikat Perjalanan Dinas, atau perdinnya belum disetujui sepenuhnya."
+        },
+        "receive": {
+            "confirmTitle": "Terima Claim ini?",
+            "confirmText": "Claim {nomor} akan ditandai sudah diterima. Setelah ini uangnya baru bisa dibayarkan.",
+            "confirmButton": "Tandai Diterima",
+            "successFallback": "Claim berhasil ditandai sudah diterima.",
+            "failedFallback": "Penerimaan Claim gagal diproses."
         },
         "reject": {
             "confirmButton": "Tolak",
@@ -250,6 +304,23 @@
             "notesPlaceholder": "Jelaskan alasan penolakan",
             "notesRequired": "Alasan penolakan wajib diisi.",
             "successFallback": "Claim berhasil ditolak."
+        },
+        "revise": {
+            "title": "Terima Berkas Claim {nomor}",
+            "subtitle": "Periksa rinciannya. Bila ada nominal yang perlu dibetulkan, ubah di kolom kanan. Angka yang diajukan pemohon tetap tersimpan sebagai pembanding.",
+            "colDate": "Tanggal",
+            "colDescription": "Keterangan",
+            "colSubmitted": "Diajukan",
+            "colRevised": "Nominal Diterima",
+            "totalSubmitted": "Total diajukan",
+            "totalRevised": "Total diterima",
+            "warning": "Nominalnya berubah. Pemohon akan menerima pemberitahuan berisi angka lama, angka baru, dan alasan di bawah ini.",
+            "notes": "Alasan Revisi",
+            "notesHint": "Dibaca pemohon. Jelaskan singkat kenapa nominalnya dibetulkan.",
+            "notesRequired": "Alasan revisi wajib diisi karena ada nominal yang berubah.",
+            "invalidAmount": "Nominal pada baris \"{name}\" belum diisi dengan benar.",
+            "confirmUnchanged": "Terima Berkas",
+            "confirmRevised": "Terima & Revisi Nominal"
         },
         "signature": {
             "agreementLabel": "Saya menyetujui penggunaan tanda tangan digital ini.",
@@ -290,64 +361,6 @@
             "submitLoading": "Mengajukan Claim...",
             "submitSuccessFallback": "Claim berhasil diajukan.",
             "updatedSuccess": "Claim berhasil diperbarui."
-        },
-        "bulk": {
-            "clearButton": "Batalkan Pilihan",
-            "partialTitle": "Sebagian gagal diproses",
-            "RECEIVE": {
-                "selectedLabel": "{count} Claim terpilih",
-                "actionButton": "Terima Terpilih",
-                "confirmTitle": "Terima Claim terpilih?",
-                "confirmText": "{count} Claim akan ditandai sudah diterima sekaligus.",
-                "confirmButton": "Ya, terima semua",
-                "loadingTitle": "Menerima {count} Claim...",
-                "successFallback": "Claim terpilih berhasil ditandai diterima.",
-                "failedFallback": "Penerimaan Claim terpilih gagal diproses."
-            },
-            "PAY": {
-                "confirmTitle": "Bayarkan claim terpilih?",
-                "confirmText": "{count} claim akan ditandai sudah dibayarkan sekaligus. Tindakan ini tidak bisa dibatalkan.",
-                "confirmButton": "Ya, bayarkan semua",
-                "loadingTitle": "Membayarkan {count} Claim...",
-                "selectedLabel": "{count} claim terpilih",
-                "actionButton": "Bayarkan Terpilih",
-                "successFallback": "Claim terpilih berhasil dibayarkan.",
-                "failedFallback": "Pembayaran claim terpilih gagal diproses."
-            }
-        },
-        "receive": {
-            "confirmTitle": "Terima Claim ini?",
-            "confirmText": "Claim {nomor} akan ditandai sudah diterima. Setelah ini uangnya baru bisa dibayarkan.",
-            "confirmButton": "Tandai Diterima",
-            "successFallback": "Claim berhasil ditandai sudah diterima.",
-            "failedFallback": "Penerimaan Claim gagal diproses."
-        },
-        "offSchedule": {
-            "dayPlural": "{count} hari",
-            "daySingular": "{count} hari",
-            "earlyMeta": "Dijadwalkan {tanggal}, masih {jarak} lagi.",
-            "earlyTitle": "Dibayarkan lebih awal dari jadwalnya",
-            "lateMeta": "Dijadwalkan {tanggal}, terlambat {jarak}.",
-            "lateTitle": "Sudah melewati jadwal pembayarannya",
-            "noteLabel": "Catatan (opsional)",
-            "placeholder": "Boleh dikosongkan. Misalnya alasan pembayarannya dimajukan atau tertunda."
-        },
-        "revise": {
-            "title": "Terima Berkas Claim {nomor}",
-            "subtitle": "Periksa rinciannya. Bila ada nominal yang perlu dibetulkan, ubah di kolom kanan — angka yang diajukan pemohon tetap tersimpan sebagai pembanding.",
-            "colDate": "Tanggal",
-            "colDescription": "Keterangan",
-            "colSubmitted": "Diajukan",
-            "colRevised": "Nominal Diterima",
-            "totalSubmitted": "Total diajukan",
-            "totalRevised": "Total diterima",
-            "warning": "Nominalnya berubah. Pemohon akan menerima pemberitahuan berisi angka lama, angka baru, dan alasan di bawah ini.",
-            "notes": "Alasan Revisi",
-            "notesHint": "Dibaca pemohon. Jelaskan singkat kenapa nominalnya dibetulkan.",
-            "notesRequired": "Alasan revisi wajib diisi karena ada nominal yang berubah.",
-            "invalidAmount": "Nominal pada baris \"{name}\" belum diisi dengan benar.",
-            "confirmUnchanged": "Terima Berkas",
-            "confirmRevised": "Terima & Revisi Nominal"
         },
         "unreceive": {
             "menu": "Batalkan Terima",

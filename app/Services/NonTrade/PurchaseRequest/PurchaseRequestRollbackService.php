@@ -2,9 +2,9 @@
 
 namespace App\Services\NonTrade\PurchaseRequest;
 
-use App\Models\PurchaseOrder;
 use App\Models\PurchaseRequest;
 use App\Models\User;
+use App\Support\DocumentChainGuard;
 use Exception;
 use Illuminate\Support\Facades\DB;
 
@@ -30,16 +30,29 @@ class PurchaseRequestRollbackService
                 );
             }
 
-            $hasActivePurchaseOrder = $pr->purchaseOrders()
-                ->whereRaw('UPPER(TRIM(purchase_orders.status)) NOT IN (?, ?)', [
-                    PurchaseOrder::STATUS_REJECTED,
-                    PurchaseOrder::STATUS_CANCELLED,
-                ])
-                ->exists();
+            /*
+            | DOKUMEN TERATAS DULU -- lihat App\Support\DocumentChainGuard.
+            |
+            | Syaratnya tidak berubah sejak sebelum 22 Desember 2026: PO yang
+            | ditolak atau dibatalkan tidak menahan, selebihnya menahan. Yang
+            | berubah hanya tempat aturan itu tinggal, dan kalimatnya -- kini
+            | menyebut PO mana yang menahan, bukan sekadar "masih ada Purchase
+            | Order yang aktif" yang memaksa orangnya membuka daftar PO dan
+            | mencocokkan satu per satu.
+            */
+            $po = DocumentChainGuard::firstLive(
+                $pr->purchaseOrders(),
+                'purchase_orders.status',
+            );
 
-            if ($hasActivePurchaseOrder) {
+            if ($po) {
                 throw new Exception(
-                    'Purchase Requisition tidak dapat dibatalkan karena masih ada Purchase Order yang aktif.',
+                    DocumentChainGuard::message(
+                        __('document_chain.module.purchase_request'),
+                        __('document_chain.module.purchase_order'),
+                        $po,
+                        'nomor_po',
+                    ),
                 );
             }
 

@@ -83,6 +83,27 @@ class FundRequestRevision extends Model
     public const FROM_APPROVAL = 'IN PROGRESS';
     public const FROM_RECEIPT = 'RECEIVED';
 
+    /*
+    | Pintu ketiga: Finance mengembalikannya SESUDAH approval tuntas.
+    |
+    | Lahir 28 Desember 2026 untuk Realisasi FPU, yang memang tidak memakai
+    | status RECEIVED: sesudah disetujui, kolom status berhenti di APPROVED
+    | dan yang berjalan finance_status. Karena itu nilainya 'APPROVED' --
+    | sama seperti kedua pintu lain, nilainya adalah STATUS DOKUMEN SAAT
+    | DIKEMBALIKAN, bukan nama pintunya. Dengan begitu penjaga status di
+    | DocumentRevisionService::kembalikan() tetap berbunyi benar tanpa
+    | pengecualian: dokumennya memang harus sedang APPROVED.
+    |
+    | Tahap Finance mana yang boleh -- menunggu diterima atau sedang
+    | diperiksa -- dijaga controllernya, sebab hanya ia yang tahu kolom
+    | finance_status ada dan apa artinya.
+    |
+    | BEDANYA DENGAN DUA PINTU LAIN: rantai approvalnya TIDAK dibongkar.
+    | Pengajuan ulangnya tidak melewati approval lagi, jadi tanda tangan
+    | approver yang sudah ada harus tetap melekat.
+    */
+    public const FROM_FINANCE = 'APPROVED';
+
     public function document(): MorphTo
     {
         return $this->morphTo(__FUNCTION__, 'document_type', 'document_id');
@@ -108,6 +129,19 @@ class FundRequestRevision extends Model
     public function getIsFromReceiptAttribute(): bool
     {
         return $this->returned_from_status === self::FROM_RECEIPT;
+    }
+
+    /**
+     * Dikembalikan dari meja Finance sesudah approval tuntas.
+     *
+     * Penentu satu-satunya apakah pengajuan ulangnya melewati approval lagi
+     * atau langsung kembali ke Finance. Dibaca submit(), jadi jangan
+     * disimpulkan dari status dokumennya -- saat diajukan ulang statusnya
+     * sudah NEED REVISION, sama dengan revisi dari pintu mana pun.
+     */
+    public function getIsFromFinanceAttribute(): bool
+    {
+        return $this->returned_from_status === self::FROM_FINANCE;
     }
 
     /*

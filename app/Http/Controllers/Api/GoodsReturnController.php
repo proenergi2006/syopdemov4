@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\GoodsReceive;
 use App\Models\GoodsReceiveItem;
 use App\Models\GoodsReturn;
+use App\Support\DocumentChainGuard;
 use App\Models\GoodsReturnAttachment;
 use App\Models\GoodsReturnItem;
 use Illuminate\Http\JsonResponse;
@@ -150,15 +151,10 @@ class GoodsReturnController extends Controller
                 |--------------------------------------------------------------------------
                 */
                     'replacementGoodsReceives as active_replacement_gr_count'
-                    => function ($replacementQuery) {
-                        $replacementQuery->whereIn(
-                            'status',
-                            [
-                                'DRAFT',
-                                'POSTED',
-                            ],
-                        );
-                    },
+                    => fn ($replacementQuery) => DocumentChainGuard::scopeLive(
+                        $replacementQuery,
+                        'goods_receives.status',
+                    ),
                 ]);
 
             /*
@@ -2237,22 +2233,25 @@ class GoodsReturnController extends Controller
                 ),
             );
 
+            /*
+            | Dihitung dari koleksi yang SUDAH dimuat, bukan kueri baru -- dan
+            | karena itu daftar statusnya dibaca langsung dari
+            | DocumentChainGuard, bukan lewat scopeLive() yang menyusun SQL.
+            |
+            | Keputusannya harus sama persis dengan penahan di
+            | GoodsReturnCancellationService::cancel(). Tombol yang muncul
+            | padahal penahannya akan menolak hanya mengantar orang ke
+            | penolakan yang bisa dicegah sejak di layar.
+            */
             $hasActiveReplacementGr = $goodsReturn
                 ->replacementGoodsReceives
-                ->contains(function ($replacementGr) {
-                    return in_array(
-                        strtoupper(
-                            trim(
-                                (string) $replacementGr->status,
-                            ),
-                        ),
-                        [
-                            'DRAFT',
-                            'POSTED',
-                        ],
+                ->contains(
+                    fn ($replacementGr): bool => !in_array(
+                        strtoupper(trim((string) $replacementGr->status)),
+                        DocumentChainGuard::DEAD_STATUSES,
                         true,
-                    );
-                });
+                    ),
+                );
 
             $canUpdate = (
                 $user->hasPermission('goods_return.update')

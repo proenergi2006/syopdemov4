@@ -1,6 +1,8 @@
 // Write your overrides
 
 @use './overlay-blur';
+@use './daftar-tabel';
+@use './rincian-tabel';
 
 /*
  * SweetAlert2 default z-index (1060) ada di bawah VDialog Vuetify (2400),

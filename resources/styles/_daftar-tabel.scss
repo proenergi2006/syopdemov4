@@ -1,0 +1,197 @@
+/*
+|--------------------------------------------------------------------------
+| Tabel daftar dokumen: lebar kolom tetap, tinggi baris seragam
+|--------------------------------------------------------------------------
+|
+| Dipakai halaman daftar PR, PO, GR, Return, FPU, Realisasi FPU, dan Claim
+| (16 Des 2026). Satu stylesheet, bukan salinan di tiap halaman, supaya
+| ketujuhnya tidak berpisah rupa lagi saat salah satunya disunting.
+|
+| Pemakaian:
+|
+|   <div class="dt-bilah-muat"><VProgressLinear v-if="loading" height="4" … /></div>
+|   <VTable class="dt-tabel">
+|     <colgroup><col style="inline-size: 22%"> …</colgroup>
+|     <thead>…</thead>
+|     <tbody>
+|       <tr>
+|         <td class="dt-pilih">   kotak centang pilih massal (opsional)
+|         <td class="dt-no">      nomor urut
+|         <td class="dt-nomor">   nomor dokumen + keterangan (tanggal)
+|         <td class="dt-lebar">   isi utama yang boleh paling lebar
+|         <td class="dt-kiri">    isi pendamping (cabang, vendor, …)
+|         <td class="dt-kanan">   nilai uang, rata kanan
+|         <td class="dt-status">  chip status
+|         <td class="dt-tambahan"> kolom ketujuh bila ada (mis. PO pada PR)
+|
+| Desktop: table-layout fixed -- lebar kolom ditentukan colgroup, bukan isi,
+| jadi kolom tidak bergeser saat pindah halaman. Setiap sel paling banyak dua
+| baris (isi + keterangan), keduanya tidak membungkus; teks yang terlalu
+| panjang dipotong elipsis lewat <TruncatedText>, yang memunculkan isi
+| lengkapnya di tooltip.
+|
+| Di bawah 960px (ponsel, tablet tegak) setiap baris menjadi kartu:
+|
+|   [✓] No   Nomor ............... Status
+|            Isi utama (selebar kartu)
+|            Pendamping ........... Nilai
+|            Tambahan (selebar kartu)
+|
+| Kepala tabel disembunyikan, kecuali kotak "pilih semua" -- tanpanya pilih
+| massal di ponsel harus dicentang satu per satu.
+*/
+
+.dt-bilah-muat {
+  block-size: 4px;
+}
+
+.dt-tabel.v-table > .v-table__wrapper > table {
+  table-layout: fixed;
+}
+
+.dt-tabel.v-table > .v-table__wrapper > table > tbody > tr > td {
+  block-size: 64px;
+  padding-block: 10px;
+  vertical-align: middle;
+}
+
+.dt-tabel .dt-nomor,
+.dt-tabel .dt-lebar,
+.dt-tabel .dt-kiri,
+.dt-tabel .dt-kanan,
+.dt-tabel .dt-status,
+.dt-tabel .dt-tambahan {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.dt-tabel .dt-kanan {
+  text-align: end;
+}
+
+/* Chip-chip status berjajar, tidak pernah turun baris. */
+.dt-tabel .dt-status > .dt-deret,
+.dt-tabel .dt-tambahan > .dt-deret {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+}
+
+/*
+| Nomor dokumen yang membuka menu aksi. Tombol asli, bukan div, supaya bisa
+| dicapai dengan Tab dan dibuka dengan Enter/Spasi; gaya bawaan tombolnya
+| dilucuti sehingga bagi pengguna tetikus rupanya tetap teks bernomor.
+*/
+.dt-nomor-aksi {
+  display: inline-flex;
+  align-items: center;
+  max-inline-size: 100%;
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  margin-inline: -4px;
+  background: none;
+  color: rgb(var(--v-theme-primary));
+  cursor: pointer;
+  font: inherit;
+  font-weight: 500;
+  gap: 4px;
+  text-align: start;
+}
+
+.dt-nomor-aksi:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+.dt-nomor-aksi > .v-icon {
+  flex: 0 0 auto;
+}
+
+/* Garis bawah hanya pada nomornya, bukan pada ikon panahnya. */
+.dt-nomor-aksi:hover > .truncated-text {
+  text-decoration: underline;
+}
+
+@media (max-width: 959.98px) {
+  .dt-tabel.v-table > .v-table__wrapper > table {
+    table-layout: auto;
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > colgroup {
+    display: none;
+  }
+
+  /* Kepala tabel: hanya kotak "pilih semua" yang tersisa. */
+  .dt-tabel.v-table > .v-table__wrapper > table > thead > tr {
+    display: block;
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > thead > tr > th {
+    display: none;
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > thead > tr > th.dt-pilih {
+    display: block;
+    block-size: auto;
+    padding-block: 4px;
+    padding-inline: 16px;
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.dt-baris-kosong) {
+    display: grid;
+    align-items: start;
+    gap: 6px 12px;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-block: 12px;
+    padding-inline: 16px;
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.dt-baris-kosong):not(:last-child) {
+    border-block-end: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
+
+  .dt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.dt-baris-kosong) > td {
+    display: block;
+    min-inline-size: 0;
+    padding: 0;
+    block-size: auto;
+    border-block-end: none;
+  }
+
+  .dt-tabel .dt-no {
+    grid-column: 1;
+    grid-row: 1;
+    min-inline-size: 1.5rem;
+  }
+
+  /* Ada kotak centang: kotaknya di atas, nomor urut di bawahnya. */
+  .dt-tabel .dt-pilih {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .dt-tabel .dt-pilih ~ .dt-no {
+    grid-row: 2;
+  }
+
+  .dt-tabel .dt-nomor { grid-column: 2; grid-row: 1; }
+
+  .dt-tabel .dt-status {
+    grid-column: 3;
+    grid-row: 1;
+    justify-self: end;
+  }
+
+  .dt-tabel .dt-lebar { grid-column: 2 / 4; grid-row: 2; }
+  .dt-tabel .dt-kiri { grid-column: 2; grid-row: 3; }
+
+  .dt-tabel .dt-kanan {
+    grid-column: 3;
+    grid-row: 3;
+    justify-self: end;
+  }
+
+  .dt-tabel .dt-tambahan { grid-column: 2 / 4; grid-row: 4; }
+}

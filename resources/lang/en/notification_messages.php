@@ -487,8 +487,9 @@ return [
         ],
 
         'topup_approved' => [
-            'title' => 'Top Up Approved, Balance Restored',
-            'message' => ':number for Rp :amount was approved by :approver. Your petty cash balance is back to its ceiling.',
+            'title' => 'Top Up Approved',
+            'message' => ':number for Rp :amount was approved by :approver. '
+                . 'The petty cash balance increases once the journal voucher on this document is approved.',
         ],
 
         'rejected' => [
@@ -539,6 +540,44 @@ return [
         'rejected' => [
             'title' => 'Other Payment Rejected',
             'message' => ':other_payment_number was rejected by :rejecter_name.',
+        ],
+
+        'cancelled' => [
+            'title' => 'Other Payment Cancelled',
+            'message' => ':other_payment_number was cancelled by :canceller_name, and its document has been removed from Accurate.',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Journal Voucher
+    |--------------------------------------------------------------------------
+    */
+    'journal_voucher' => [
+        'approval_request' => [
+            'title' => 'Journal Voucher Approval',
+            'message_with_label' => ':voucher_number is waiting for your approval at step :step_order (:step_label).',
+            'message_without_label' => ':voucher_number is waiting for your approval at step :step_order.',
+        ],
+
+        'approval_step_pending' => [
+            'title' => 'Journal Voucher Approval Step Approved',
+            'message' => ':voucher_number was approved by :approver_name at step :step_order and is still waiting for the next approval.',
+        ],
+
+        'approval_step_final' => [
+            'title' => 'Journal Voucher Approved',
+            'message' => ':voucher_number has been fully approved by :approver_name.',
+        ],
+
+        'rejected' => [
+            'title' => 'Journal Voucher Rejected',
+            'message' => ':voucher_number was rejected by :rejecter_name.',
+        ],
+
+        'cancelled' => [
+            'title' => 'Journal Voucher Cancelled',
+            'message' => ':voucher_number was cancelled by :canceller_name, and its journal has been removed from Accurate.',
         ],
     ],
 

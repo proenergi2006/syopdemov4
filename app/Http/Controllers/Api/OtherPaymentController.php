@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exports\OtherPaymentExport;
 use App\Http\Controllers\Controller;
 use App\Models\OtherPayment;
 use App\Models\OtherPaymentApproval;
@@ -11,10 +12,14 @@ use App\Models\Cabang;
 use App\Models\Department;
 use App\Models\FundRequestRevision;
 use App\Models\PettyCash;
+use App\Models\ApprovalFlowStep;
+use App\Services\FundRequest\PettyCash\PettyCashNotificationService;
+use App\Services\FundRequest\PettyCash\PettyCashService;
 use App\Services\OtherPayment\OtherPaymentAccuratePostingService;
 use App\Services\OtherPayment\OtherPaymentApprovalGeneratorService;
 use App\Services\OtherPayment\OtherPaymentApprovalService;
 use App\Services\OtherPayment\OtherPaymentNotificationService;
+use App\Services\OtherPayment\OtherPaymentNumberService;
 use App\Services\OtherPayment\OtherPaymentAttachmentUploadService;
 use App\Services\OtherPayment\OtherPaymentPrintComposer;
 use App\Services\OtherPayment\OtherPaymentSourceRegistry;
@@ -34,8 +39,8 @@ use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\URL;
-use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /*
 |--------------------------------------------------------------------------
@@ -65,6 +70,12 @@ class OtherPaymentController extends Controller
         private readonly OtherPaymentApprovalGeneratorService $generatorApproval,
         private readonly OtherPaymentApprovalService $approvalService,
         private readonly OtherPaymentAttachmentUploadService $lampiranAccurate,
+
+        /*
+        | Penerbit nomor dokumen. Nomornya tidak lagi datang dari layar --
+        | lihat keterangan di kepala kelasnya.
+        */
+        private readonly OtherPaymentNumberService $penomoran,
 
         /*
         | Servis yang SAMA dengan FPU, Claim, Realisasi, dan Perdin.
@@ -146,69 +157,7 @@ class OtherPaymentController extends Controller
 
         $this->terapkanBatasAkses($query, $user);
 
-        $cari = trim((string) ($validated['search'] ?? ''));
-
-        if ($cari !== '') {
-            $query->where(function ($sub) use ($cari) {
-                /*
-                 | Nomor dokumen sumber dicari lewat tabel anaknya: satu
-                 | voucher bisa memegang beberapa, dan mencarinya di kepala
-                 | voucher sudah tidak mungkin sejak kolomnya dibuang.
-                 */
-                $sub->where('other_payment_number', 'ILIKE', "%{$cari}%")
-                    ->orWhere('notes', 'ILIKE', "%{$cari}%")
-                    ->orWhereHas(
-                        'sources',
-                        fn ($s) => $s->where('source_number', 'ILIKE', "%{$cari}%"),
-                    );
-            });
-        }
-
-        if (!empty($validated['status'])) {
-            $query->whereRaw('UPPER(status) = ?', [strtoupper($validated['status'])]);
-        }
-
-        if (!empty($validated['document_type'])) {
-            /*
-             | Voucher ikut tersaring bila SALAH SATU dokumennya berjenis itu.
-             | Voucher campur FPU+Claim memang muncul pada kedua penyaring --
-             | dan itu benar: ia memang mencairkan keduanya.
-             */
-            $query->whereHas(
-                'sources',
-                fn ($s) => $s->where('document_type', strtoupper($validated['document_type'])),
-            );
-        }
-
-        if (!empty($validated['branch'])) {
-            $query->where('branch', $validated['branch']);
-        }
-
-        if (!empty($validated['department_id'])) {
-            $query->where('department_id', (int) $validated['department_id']);
-        }
-
-        if (!empty($validated['date_from'])) {
-            $query->whereDate('date', '>=', $validated['date_from']);
-        }
-
-        if (!empty($validated['date_to'])) {
-            $query->whereDate('date', '<=', $validated['date_to']);
-        }
-
-        /*
-        | Disaring di KUERI, bukan sesudah paginate.
-        |
-        | Menyaringnya sesudah halaman terbentuk akan membuat jumlah halaman
-        | dan angka "menampilkan sekian dari sekian" menghitung baris yang
-        | justru dibuang.
-        */
-        if ($request->boolean('waiting_my_approval')) {
-            $query->whereHas(
-                'approvals',
-                fn ($approval) => $this->barisMenungguSaya($approval, $user),
-            );
-        }
+        $this->terapkanPenyaringDaftar($query, $validated, $request, $user);
 
         /*
         | Voucher yang menunggu orang ini selalu di atas, menyala atau tidak
@@ -275,6 +224,7 @@ class OtherPaymentController extends Controller
                 'can_update' => (bool) $user->hasPermission('other_payment.update'),
                 'can_delete' => (bool) $user->hasPermission('other_payment.delete'),
                 'can_submit' => (bool) $user->hasPermission('other_payment.submit'),
+                'can_cancel' => (bool) $user->hasPermission('other_payment.cancel'),
             ],
         ]);
     }
@@ -589,6 +539,230 @@ class OtherPaymentController extends Controller
     | cukup untuk memberi tahu bahwa nomor itu ada.
     |--------------------------------------------------------------------------
     */
+    /**
+     * Penyaring daftar, dipakai BERSAMA oleh index() dan exportExcel().
+     *
+     * Satu-satunya cara memastikan berkas yang diunduh berisi tepat baris yang
+     * sedang terlihat di layar. Sebelumnya blok ini tinggal di dalam index();
+     * export yang menyalinnya akan sama hari ini dan berbeda pada penyaring
+     * berikutnya yang ditambahkan ke salah satunya saja -- dan selisih itu
+     * tidak akan terlihat sampai ada yang mencocokkan laporan dengan layar.
+     *
+     * Batas akses TIDAK ikut di sini: ia diterapkan terpisah lewat
+     * terapkanBatasAkses(), supaya jelas terbaca bahwa penyaring hanya
+     * mempersempit apa yang sudah boleh dilihat -- tidak pernah melebarkannya.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $query
+     * @param  array<string, mixed>  $validated
+     */
+    private function terapkanPenyaringDaftar($query, array $validated, Request $request, $user): void
+    {
+        $cari = trim((string) ($validated['search'] ?? ''));
+
+        if ($cari !== '') {
+            $query->where(function ($sub) use ($cari) {
+                /*
+                 | Nomor dokumen sumber dicari lewat tabel anaknya: satu
+                 | voucher bisa memegang beberapa, dan mencarinya di kepala
+                 | voucher sudah tidak mungkin sejak kolomnya dibuang.
+                 */
+                $sub->where('other_payment_number', 'ILIKE', "%{$cari}%")
+                    ->orWhere('notes', 'ILIKE', "%{$cari}%")
+                    ->orWhereHas(
+                        'sources',
+                        fn ($s) => $s->where('source_number', 'ILIKE', "%{$cari}%"),
+                    );
+            });
+        }
+
+        if (!empty($validated['status'])) {
+            $query->whereRaw('UPPER(status) = ?', [strtoupper($validated['status'])]);
+        }
+
+        if (!empty($validated['document_type'])) {
+            /*
+             | Voucher ikut tersaring bila SALAH SATU dokumennya berjenis itu.
+             | Voucher campur FPU+Claim memang muncul pada kedua penyaring --
+             | dan itu benar: ia memang mencairkan keduanya.
+             */
+            $query->whereHas(
+                'sources',
+                fn ($s) => $s->where('document_type', strtoupper($validated['document_type'])),
+            );
+        }
+
+        if (!empty($validated['branch'])) {
+            $query->where('branch', $validated['branch']);
+        }
+
+        if (!empty($validated['department_id'])) {
+            $query->where('department_id', (int) $validated['department_id']);
+        }
+
+        if (!empty($validated['date_from'])) {
+            $query->whereDate('date', '>=', $validated['date_from']);
+        }
+
+        if (!empty($validated['date_to'])) {
+            $query->whereDate('date', '<=', $validated['date_to']);
+        }
+
+        /*
+        | Disaring di KUERI, bukan sesudah paginate.
+        |
+        | Menyaringnya sesudah halaman terbentuk akan membuat jumlah halaman
+        | dan angka "menampilkan sekian dari sekian" menghitung baris yang
+        | justru dibuang.
+        */
+        if ($request->boolean('waiting_my_approval')) {
+            $query->whereHas(
+                'approvals',
+                fn ($approval) => $this->barisMenungguSaya($approval, $user),
+            );
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel
+    |--------------------------------------------------------------------------
+    | Mengikuti pola FPU dan Claim: satu rute GET yang mengirim berkas xlsx,
+    | isinya tepat baris yang sedang terlihat di layar.
+    |
+    | Izin export berdiri sendiri (other_payment.export) dan TIDAK memakai
+    | cakupan. Yang menentukan ISI berkas adalah batas akses view yang sama
+    | persis dengan daftar; izin ini hanya menjawab "boleh menarik data keluar
+    | atau tidak", bukan "boleh melihat data siapa".
+    |--------------------------------------------------------------------------
+    */
+    public function exportExcel(Request $request)
+    {
+        try {
+            $user = $request->user();
+
+            if (! $user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('other_payment_messages.forbidden_view'),
+                ], 401);
+            }
+
+            /*
+            | Bahasa judul kolomnya mengikuti layar yang memintanya. Di sini
+            | setLocale() memang dipakai -- berbeda dengan cetakan PDF yang
+            | memakai trans($kunci, [], $bahasa) -- karena judul kolom dibentuk
+            | kelas export yang dipanggil Maatwebsite jauh di luar jangkauan
+            | controller, dan menitipkan bahasa ke setiap __() di sana berarti
+            | melewatkan satu parameter melalui empat lapis.
+            |
+            | Aman karena permintaan ini tidak membentuk apa pun selain berkas
+            | itu: tidak ada notifikasi, tidak ada pesan tersimpan.
+            */
+            $bahasa = strtolower(trim((string) $request->query('lang', 'id')));
+
+            if (! in_array($bahasa, ['id', 'en'], true)) {
+                $bahasa = 'id';
+            }
+
+            app()->setLocale($bahasa);
+
+            /*
+            | DUA GERBANG, dan keduanya wajib.
+            |
+            | Izin view lebih dulu, syarat yang sama persis dengan index().
+            | Tanpa ia, akun yang memegang izin export tetapi TIDAK memegang
+            | izin view tetap menerima berkasnya: terapkanBatasAkses()
+            | meloloskan dokumen yang namanya tercantum pada rantai
+            | approval-nya, bahkan ketika cakupannya NONE -- kelonggaran yang
+            | memang disengaja, supaya penyetuju bisa membuka dokumen yang
+            | harus ia putuskan.
+            |
+            | Di daftar kelonggaran itu tidak pernah terpakai karena index()
+            | menolaknya lebih dulu di gerbang view. Export tanpa gerbang yang
+            | sama akan menurunkan baris yang di layar pun tidak pernah
+            | terlihat orang itu -- selisih yang justru paling tidak boleh ada
+            | antara keduanya.
+            */
+            if (! $user->hasPermission('other_payment.view')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('other_payment_messages.forbidden_view'),
+                ], 403);
+            }
+
+            if (! $user->hasPermission('other_payment.export')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('other_payment_messages.export.forbidden'),
+                ], 403);
+            }
+
+            /*
+            | Penyaringnya divalidasi dengan aturan yang SAMA PERSIS dengan
+            | daftar. Tanpa validasi, tanggal berisi teks sembarang akan
+            | sampai ke whereDate() dan menggagalkan permintaannya dengan
+            | galat basis data, bukan dengan pesan yang bisa dibaca orang.
+            |
+            | per_page dan page sengaja tidak ada: export tidak berhalaman.
+            */
+            $validated = $request->validate([
+                'search' => ['nullable', 'string', 'max:150'],
+                'status' => ['nullable', 'string', 'max:30'],
+                'document_type' => ['nullable', 'string', 'max:20'],
+                'branch' => ['nullable', 'string', 'max:30'],
+                'department_id' => ['nullable', 'integer'],
+                'date_from' => ['nullable', 'date'],
+                'date_to' => ['nullable', 'date'],
+                'waiting_my_approval' => ['nullable', 'boolean'],
+                'lang' => ['nullable', 'string', 'max:5'],
+            ]);
+
+            $query = OtherPayment::query()->with([
+                'branchData:id,nama_cabang,inisial_cabang',
+                'departmentData:id,kode,nama',
+                'creator:id,name',
+                'items',
+
+                /*
+                | sourcesRiwayat, bukan sources: voucher yang ditolak atau
+                | dibatalkan sudah melepaskan seluruh dokumen sumbernya, dan
+                | justru voucher itu yang paling sering ditanyakan di laporan.
+                */
+                'sourcesRiwayat',
+            ]);
+
+            $this->terapkanBatasAkses($query, $user);
+            $this->terapkanPenyaringDaftar($query, $validated, $request, $user);
+
+            $data = $query->orderByDesc('id')->get();
+
+            $namaBerkas = __('other_payment_messages.export.filename')
+                . '_' . now()->format('Ymd_His')
+                . '.xlsx';
+
+            return Excel::download(
+                new OtherPaymentExport($data),
+                $namaBerkas,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('[OTHER PAYMENT] Export excel error', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'request' => $request->all(),
+                'user_id' => $request->user()?->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.export.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
     public function show(Request $request, string $publicId): JsonResponse
     {
         $user = $request->user();
@@ -847,8 +1021,20 @@ class OtherPaymentController extends Controller
 
         try {
             $otherPayment = DB::transaction(function () use ($validated, $kumpulan, $user) {
+                /*
+                | DI DALAM transaksi, dan memang harus. Kunci deret nomornya
+                | terikat pada transaksi yang berjalan: di luar transaksi ia
+                | terlepas seketika dan dua orang yang menyimpan bersamaan
+                | sama-sama memperoleh nomor yang sama.
+                |
+                | Nomornya terbit SEKARANG, bukan saat diajukan. Statusnya
+                | tetap DRAFT -- yang berubah hanya nomornya, bukan alurnya,
+                | jadi dokumennya tetap bisa disunting, dihapus, dan diajukan
+                | seperti biasa.
+                */
                 $otherPayment = OtherPayment::create(
                     $this->isianVoucher($validated) + $kumpulan['kepala'] + [
+                        'other_payment_number' => $this->penomoran->generate(),
                         'status' => OtherPayment::STATUS_DRAFT,
                         'created_by' => $user->id,
                     ],
@@ -1407,7 +1593,14 @@ class OtherPaymentController extends Controller
     {
         $user = $request->user();
 
-        if (!$user || !$user->hasPermission('other_payment.approve')) {
+        /*
+        | RANTAI APPROVAL SAJA -- izin other_payment.approve TIDAK ikut
+        | memutuskan sejak 17 Desember 2026.
+        |
+        | Penjaganya barisMilikUser() di bawah: hanya orang yang namanya
+        | tercantum pada tahap yang sedang menunggu yang bisa menembusnya.
+        */
+        if (!$user) {
             return response()->json([
                 'success' => false,
                 'message' => __('other_payment_messages.forbidden_approve'),
@@ -1568,11 +1761,184 @@ class OtherPaymentController extends Controller
      * di tengahnya, dan menuliskannya dua kali berarti dua tempat yang harus
      * sama-sama diingat setiap kali penjagaannya berubah.
      */
+    /*
+    |--------------------------------------------------------------------------
+    | Membatalkan voucher yang sudah disetujui penuh
+    |--------------------------------------------------------------------------
+    | Hanya dari APPROVED, dan hanya dengan izin other_payment.cancel.
+    |
+    | Inilah satu-satunya jalan keluar bagi voucher yang sudah lolos seluruh
+    | tahapnya lalu ternyata keliru. Dikembalikan untuk revisi tidak bisa lagi
+    | -- rantainya sudah habis; dihapus juga tidak, sebab Hapus memang hanya
+    | untuk draft.
+    |
+    | DICABUT DARI ACCURATE, TETAP ADA DI SYOP. Voucher yang dibatalkan tidak
+    | boleh tinggal di pembukuan, tetapi barisnya di sini harus tetap terbaca
+    | beserta alasan pembatalannya -- itulah jejak yang dicari orang ketika
+    | bertanya "kenapa voucher ini tidak ada di Accurate".
+    |--------------------------------------------------------------------------
+    */
+    public function cancel(Request $request, string $publicId): JsonResponse
+    {
+        $user = $request->user();
+
+        if (!$user || !$user->hasPermission('other_payment.cancel')) {
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.forbidden_cancel'),
+            ], 403);
+        }
+
+        $validated = $request->validate([
+            'notes' => ['required', 'string', 'min:3', 'max:2000'],
+        ], [
+            'notes.required' => __('other_payment_messages.cancel_reason_required'),
+            'notes.min' => __('other_payment_messages.cancel_reason_required'),
+        ]);
+
+        $otherPayment = $this->temukanUntukDilihat($user, $publicId);
+
+        if ($otherPayment instanceof JsonResponse) {
+            return $otherPayment;
+        }
+
+        if (!$this->bolehAksi($user, 'other_payment.cancel', $otherPayment)) {
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.not_found'),
+            ], 404);
+        }
+
+        if (strtoupper(trim((string) $otherPayment->status)) !== OtherPayment::STATUS_APPROVED) {
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.cancel_not_approved'),
+            ], 422);
+        }
+
+        /*
+        | DICABUT DARI ACCURATE LEBIH DULU, di luar transaksi -- urutan dan
+        | alasan yang sama dengan destroy(): panggilan jaringan di dalam
+        | transaksi menahan kunci baris selama Accurate berpikir.
+        |
+        | Kegagalannya MEMBATALKAN pembatalan. Voucher berstatus CANCELLED di
+        | sini sementara dokumennya masih berdiri di pembukuan adalah keadaan
+        | yang paling sulit ditemukan siapa pun.
+        */
+        try {
+            $this->accurate->hapus($otherPayment);
+        } catch (\Throwable $e) {
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.cancel_accurate_failed', [
+                    'reason' => $e->getMessage(),
+                ]),
+            ], 422);
+        }
+
+        DB::transaction(function () use ($otherPayment, $user, $validated): void {
+            /*
+            | Dokumen sumbernya DILEPAS, bukan dihapus -- persis seperti pada
+            | penghapusan. Tanpa ini FPU/Claim di dalamnya terkunci selamanya:
+            | indeks unik "satu dokumen, satu voucher berlaku" membacanya dari
+            | released_at, bukan dari status vouchernya. Migrasi
+            | 2026_11_24_120000 memang menyebut pembatalan sebagai salah satu
+            | peristiwa yang melepaskannya.
+            |
+            | Rinciannya TIDAK ikut dibuang: dokumennya sudah tidak ada di
+            | Accurate, jadi tidak ada lagi yang perlu dibereskan di sana, dan
+            | rinciannya tetap menjadi catatan apa saja yang dulu hendak
+            | dibayarkan voucher ini.
+            */
+            OtherPaymentSource::where('other_payment_id', $otherPayment->id)
+                ->whereNull('released_at')
+                ->update(['released_at' => now()]);
+
+            $otherPayment->forceFill(array_merge(
+                [
+                    'status' => OtherPayment::STATUS_CANCELLED,
+                    'cancelled_by' => $user->id,
+                    'cancelled_at' => now(),
+                    'cancellation_notes' => trim((string) $validated['notes']),
+                    'updated_by' => $user->id,
+                ],
+                $this->lepaskanJejakAccurate($otherPayment),
+            ))->save();
+        });
+
+        Log::info('[OTHER PAYMENT] Dibatalkan', [
+            'other_payment_id' => $otherPayment->id,
+            'other_payment_number' => $otherPayment->other_payment_number,
+            'oleh' => $user->id,
+        ]);
+
+        $segar = $otherPayment->fresh();
+
+        try {
+            $this->notifikasi->dibatalkan($segar, $user);
+        } catch (\Throwable $e) {
+            Log::error('[OTHER PAYMENT] Notifikasi pembatalan gagal', [
+                'other_payment_id' => $otherPayment->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        return response()->json([
+            'success' => true,
+            'message' => __('other_payment_messages.cancelled'),
+            'data' => $this->bentukBaris($segar, $user),
+        ]);
+    }
+
+    /**
+     * Kolom penanda Accurate sesudah dokumennya dicabut dari sana.
+     *
+     * accurate_id DIKOSONGKAN, bukan dibiarkan. Dua sebabnya:
+     *
+     * 1. hapus() memakai kolom itu sebagai penanda "masih ada di sana". Kalau
+     *    ia tinggal, percobaan kedua akan menyuruh Accurate menghapus dokumen
+     *    yang sudah tidak ada, dan penolakannya menggagalkan tindakan yang
+     *    sebenarnya sudah selesai.
+     * 2. accurate_in_sync yang tetap true pada dokumen yang sudah tidak ada
+     *    di sana adalah kebohongan yang dibaca layar apa adanya.
+     *
+     * accurate_number dan accurate_sent_at SENGAJA ditinggal -- keduanya
+     * jejak bahwa dokumen ini pernah berdiri di pembukuan.
+     *
+     * @return array<string, mixed>
+     */
+    private function lepaskanJejakAccurate(OtherPayment $otherPayment): array
+    {
+        if (!$otherPayment->accurate_id) {
+            return [];
+        }
+
+        Log::info('[OTHER PAYMENT] Jejak Accurate dilepas', [
+            'other_payment_id' => $otherPayment->id,
+            'accurate_id_lama' => $otherPayment->accurate_id,
+            'accurate_number' => $otherPayment->accurate_number,
+        ]);
+
+        return [
+            'accurate_id' => null,
+            'accurate_in_sync' => false,
+        ];
+    }
+
     private function putuskan(Request $request, string $publicId, string $jalur): JsonResponse
     {
         $user = $request->user();
 
-        if (!$user || !$user->hasPermission('other_payment.approve')) {
+        /*
+        | RANTAI APPROVAL SAJA -- izin other_payment.approve TIDAK ikut
+        | memutuskan sejak 17 Desember 2026, menyamai FPU, Claim, Realisasi,
+        | Petty Cash, Top Up, dan Jurnal Umum.
+        |
+        | Alur persetujuanlah yang menentukan siapa boleh memutuskan; izin
+        | kedua di atasnya membuat alur yang sudah benar tetap diam tanpa
+        | memberi tahu apa sebabnya.
+        */
+        if (!$user) {
             return response()->json([
                 'success' => false,
                 'message' => __('other_payment_messages.forbidden_approve'),
@@ -1600,15 +1966,109 @@ class OtherPaymentController extends Controller
             ], 422);
         }
 
+        /*
+        | PENJAGA RANTAI, DAN LETAKNYA DISENGAJA.
+        |
+        | Berdiri SEBELUM pencabutan Accurate di bawah. Dulu gerbang izin
+        | other_payment.approve yang menutupi celah ini; sesudah gerbang itu
+        | dicabut, tanpa penjaga di sini orang di luar rantai bisa menekan
+        | Tolak, dokumennya TERHAPUS di Accurate, lalu penolakannya baru
+        | gagal di dalam transaksi -- dan rollback basis data tidak
+        | mengembalikan apa pun yang sudah terjadi di sana.
+        */
+        if ($this->approvalService->barisMilikUser($otherPayment, $user) === null) {
+            return response()->json([
+                'success' => false,
+                'message' => __('other_payment_messages.approval_not_yours'),
+            ], 403);
+        }
+
         $catatan = $request->input('notes');
+
+        /*
+        | MENOLAK MENCABUT VOUCHERNYA DARI ACCURATE.
+        |
+        | Other Payment dikirim ke Accurate sejak draft, jadi yang ditolak
+        | approver sudah berdiri di pembukuan. Membiarkannya di sana berarti
+        | pembukuan memuat voucher yang justru ditolak -- kesalahan yang tidak
+        | akan ditemukan siapa pun sampai neracanya diperiksa.
+        |
+        | Dikerjakan SEBELUM transaksinya dibuka, dan kegagalannya
+        | membatalkan penolakan seluruhnya.
+        |
+        | MENGEMBALIKAN UNTUK REVISI TIDAK IKUT. Dokumennya masih hidup dan
+        | akan diajukan ulang dengan isi yang diperbaiki; mencabutnya dari
+        | sana hanya memaksa pembuatnya mengirim ulang dokumen yang sama, dan
+        | nomor Accurate-nya berganti tanpa sebab yang bisa diterangkan.
+        */
+        if ($jalur !== 'approve') {
+            try {
+                $this->accurate->hapus($otherPayment);
+            } catch (\Throwable $e) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('other_payment_messages.reject_accurate_failed', [
+                        'reason' => $e->getMessage(),
+                    ]),
+                ], 422);
+            }
+        }
 
         try {
             $hasil = DB::transaction(function () use ($otherPayment, $user, $jalur, $catatan) {
                 if ($jalur === 'approve') {
-                    return $this->approvalService->setujui($otherPayment, $user, $catatan);
+                    $hasilSetuju = $this->approvalService->setujui($otherPayment, $user, $catatan);
+
+                    /*
+                    | AKSI MILIK PEMOHON, bila step yang baru saja disetujui
+                    | memang stepnya dan dokumennya punya aksi semacam itu.
+                    |
+                    | DI DALAM TRANSAKSI YANG SAMA, dan urutannya tidak boleh
+                    | dibalik: setujui() sudah menyetel voucher menjadi
+                    | APPROVED, dan hanya sesudah itu uangnya memang boleh
+                    | keluar -- OtherPaymentDisbursementGuard menuntut persis
+                    | status itu. Memanggilnya lebih dulu berarti menyatakan
+                    | uang diterima atas voucher yang belum ditandatangani.
+                    |
+                    | Kegagalannya membatalkan persetujuannya sekalian. Baris
+                    | approval yang tercatat disetujui sementara uangnya tidak
+                    | jadi diterima adalah keadaan yang paling buruk dari
+                    | keduanya: tombolnya hilang, dan tidak ada lagi pintu
+                    | untuk mengulanginya.
+                    */
+                    $this->jalankanAksiPemohon($otherPayment, $user, $hasilSetuju, $catatan);
+
+                    return $hasilSetuju;
                 }
 
                 $this->approvalService->tolak($otherPayment, $user, $catatan);
+
+                /*
+                | DOKUMEN SUMBERNYA DILEPAS, persis seperti pada pembatalan
+                | dan penghapusan.
+                |
+                | REJECTED itu terminal: vouchernya tidak akan pernah
+                | berjalan lagi, dan sejak penolakan mencabutnya dari
+                | Accurate, dokumennya bahkan sudah tidak ada di sana.
+                | Tanpa baris ini FPU/Claim/Petty Cash di dalamnya terkunci
+                | SELAMANYA -- indeks unik parsial
+                | other_payment_sources_document_active_unique membaca
+                | released_at, bukan status vouchernya, jadi dokumen itu
+                | tidak bisa dimasukkan voucher mana pun lagi.
+                |
+                | Rinciannya TIDAK dibuang: ia tetap menjadi catatan apa saja
+                | yang dulu hendak dibayarkan voucher yang ditolak ini.
+                */
+                OtherPaymentSource::where('other_payment_id', $otherPayment->id)
+                    ->whereNull('released_at')
+                    ->update(['released_at' => now()]);
+
+                /* Vouchernya sudah dicabut di atas -- penandanya ikut dilepas. */
+                $jejak = $this->lepaskanJejakAccurate($otherPayment);
+
+                if ($jejak !== []) {
+                    $otherPayment->forceFill($jejak)->save();
+                }
 
                 return null;
             });
@@ -1697,6 +2157,123 @@ class OtherPaymentController extends Controller
     | Pembantu
     |--------------------------------------------------------------------------
     */
+
+    /*
+    |--------------------------------------------------------------------------
+    | Aksi yang ikut berjalan saat PEMOHON menyetujui
+    |--------------------------------------------------------------------------
+    | Satu-satunya yang ada hari ini: petty cash menyatakan uangnya diterima.
+    |
+    | Mengapa digabung. "Terima Uang" memang tindakan pemohon sendiri, tanpa
+    | izin, dan sejak 22 Desember 2026 ia sudah tidak boleh dilakukan sebelum
+    | vouchernya disetujui penuh. Begitu pemohon juga berdiri sebagai
+    | penyetuju terakhir voucher itu, dua tombol berturut-turut di dua layar
+    | berbeda hanya meminta orang yang sama menyatakan hal yang sama dua kali
+    | -- dan yang kedua mudah terlupa, meninggalkan uang yang sudah cair di
+    | pembukuan tetapi menggantung di daftar petty cash.
+    |
+    | TIGA SYARAT, dan ketiganya harus terpenuhi:
+    |
+    | 1. Vouchernya baru saja disetujui PENUH. Persetujuan tahap antara tidak
+    |    mencairkan apa pun.
+    | 2. Baris yang baru disetujui berasal dari flow step bertipe REQUESTER.
+    |    Tanpa ini, alur yang tahap terakhirnya kebetulan diisi orang yang
+    |    sama dengan pemohonnya akan ikut mencairkan uang -- padahal ia
+    |    menandatangani sebagai pemegang jabatan, bukan sebagai penerima.
+    | 3. Jenis dokumen sumbernya memang punya aksi pemohon. FPU dicairkan
+    |    pemegang cash_advance.disburse dan Claim dibayar pemegang claim.pay;
+    |    keduanya meja Finance, dan tidak boleh ikut berjalan dari sini.
+    |
+    | Notifikasinya menyusul di sini juga -- yang perlu tahu pemegang kas
+    | kecil yang kasnya berkurang, bukan pemohon yang baru saja menekan
+    | tombolnya sendiri.
+    |--------------------------------------------------------------------------
+    */
+    private function jalankanAksiPemohon(
+        OtherPayment $otherPayment,
+        $user,
+        array $hasil,
+        ?string $catatan,
+    ): void {
+        if (!($hasil['is_final_approved'] ?? false)) {
+            return;
+        }
+
+        $baris = $hasil['approval'] ?? null;
+
+        if (!$baris instanceof OtherPaymentApproval) {
+            return;
+        }
+
+        $flowStep = ApprovalFlowStep::query()->find($baris->approval_flow_step_id);
+
+        $tipe = strtoupper(trim((string) ($flowStep->approver_type ?? '')));
+
+        if ($tipe !== ApprovalFlowStep::APPROVER_TYPE_REQUESTER) {
+            return;
+        }
+
+        /*
+        | Dokumen sumbernya tunggal -- generator sudah menolak step pemohon
+        | pada voucher berisi lebih dari satu. Diambil lewat first() tanpa
+        | memeriksanya lagi: pemeriksaan kedua di sini hanya bisa menjawab
+        | berbeda kalau ada yang mengubah sumbernya SESUDAH rantai dibekukan,
+        | dan itu mustahil pada voucher yang sudah IN PROGRESS.
+        */
+        $sumber = $otherPayment->sources()
+            ->whereNull('released_at')
+            ->first(['document_type', 'source_id']);
+
+        if (!$sumber) {
+            return;
+        }
+
+        $kode = strtoupper(trim((string) $sumber->document_type));
+
+        if ($this->registry->aksiPersetujuanPemohon($kode) !== 'petty_cash_receive') {
+            return;
+        }
+
+        $pettyCash = PettyCash::query()
+            ->lockForUpdate()
+            ->find((int) $sumber->source_id);
+
+        if (!$pettyCash) {
+            throw ValidationException::withMessages([
+                'approval' => [__('other_payment_messages.approval_requester_source_missing', [
+                    'step' => $flowStep->label ?? '-',
+                ])],
+            ]);
+        }
+
+        $hasilTerima = app(PettyCashService::class)->receive($pettyCash, $user, $catatan);
+
+        if (!($hasilTerima['ok'] ?? false)) {
+            throw ValidationException::withMessages([
+                'approval' => [(string) ($hasilTerima['message'] ?? '')],
+            ]);
+        }
+
+        $pettyCash->refresh();
+
+        try {
+            app(PettyCashNotificationService::class)->notifyReceived($pettyCash, $user);
+        } catch (\Throwable $e) {
+            Log::error('[OTHER PAYMENT] Notifikasi penerimaan uang petty cash gagal', [
+                'other_payment_id' => $otherPayment->id,
+                'petty_cash_id' => $pettyCash->id,
+                'message' => $e->getMessage(),
+            ]);
+        }
+
+        Log::info('[OTHER PAYMENT] Uang petty cash diterima lewat persetujuan pemohon', [
+            'other_payment_id' => $otherPayment->id,
+            'other_payment_number' => $otherPayment->other_payment_number,
+            'petty_cash_id' => $pettyCash->id,
+            'petty_cash_number' => $pettyCash->petty_cash_number,
+            'oleh' => $user->id ?? null,
+        ]);
+    }
 
     /**
      * Mencari Other Payment untuk sebuah AKSI, lengkap dengan penjagaan scope-nya.
@@ -1931,13 +2508,20 @@ class OtherPaymentController extends Controller
     |--------------------------------------------------------------------------
     | Kabar tentang bukti yang gagal diunggah -- null bila semuanya beres
     |--------------------------------------------------------------------------
-    | Disebutkan SATU PER SATU dengan sebabnya, bukan sebagai "sebagian bukti
-    | gagal". Sebabnya berbeda-beda dan tindakannya pun berbeda: yang terlalu
-    | besar harus dikecilkan, yang salah jenis harus diganti, yang tidak
-    | terbaca harus diunggah ulang di dokumen sumbernya. Kalimat umum
-    | memaksa orangnya menebak mana yang mana.
+    | DIKELOMPOKKAN MENURUT SEBABNYA, bukan satu baris per berkas.
     |
-    | Dibatasi tiga nama supaya toast tetap terbaca; selebihnya disebut
+    | Sebabnya memang perlu disebut -- tindakannya berbeda-beda: yang terlalu
+    | besar harus dikecilkan, yang salah jenis harus diganti, yang tidak
+    | terbaca harus diunggah ulang di dokumen sumbernya. Tetapi mengulang sebab
+    | yang sama sekali per berkas membuat toast tumbuh sepanjang daftar
+    | berkasnya, dan yang membacanya berhenti membaca jauh sebelum sampai ke
+    | tindakan yang diminta.
+    |
+    | Pengelompokannya memakai teks sebabnya apa adanya, jadi dua berkas yang
+    | gagal karena ukuran tetap terpisah bila ukurannya berbeda -- yang
+    | bergabung hanya yang sebabnya benar-benar sama kata demi kata.
+    |
+    | Tiga nama per kelompok supaya toast tetap terbaca; selebihnya disebut
     | jumlahnya, dan seluruhnya selalu ada di log.
     |
     | @param  array{terkirim: int, sudah_ada: int, gagal: array<int, array{nama: string, alasan: string}>}  $laporan
@@ -1951,6 +2535,10 @@ class OtherPaymentController extends Controller
         $kalimat = [];
 
         if ($gagal !== []) {
+            $total = ($laporan['terkirim'] ?? 0) + ($laporan['sudah_ada'] ?? 0) + count($gagal);
+
+            $sebabnyaSatu = $this->sebabLampiran($gagal)->unique()->count() === 1;
+
             $kalimat[] = __('other_payment_messages.attachment_partial', [
                 'failed' => count($gagal),
 
@@ -1965,9 +2553,19 @@ class OtherPaymentController extends Controller
                 | voucher ini lagi, dan memasukkannya ke penyebut membuat
                 | angkanya menghitung dua hal yang berbeda.
                 */
-                'total' => ($laporan['terkirim'] ?? 0) + ($laporan['sudah_ada'] ?? 0) + count($gagal),
+                'total' => $total,
 
-                'detail' => $this->rincianKegagalanLampiran($gagal),
+                /*
+                | Nama berkasnya DILEWATI bila seluruh bukti gagal karena satu
+                | sebab yang sama. "3 dari 3" sudah mengatakan semuanya, dan
+                | mendaftar nama yang panjang-panjang di belakangnya tidak
+                | menambah satu pun tindakan -- orangnya tetap harus memeriksa
+                | seluruh buktinya. Namanya tetap lengkap di log.
+                */
+                'detail' => $this->rincianKegagalanLampiran(
+                    $gagal,
+                    !($sebabnyaSatu && count($gagal) === $total),
+                ),
             ]);
         }
 
@@ -1984,33 +2582,64 @@ class OtherPaymentController extends Controller
             ]);
         }
 
+        /*
+        | SATU kalimat penutup untuk seluruh kabar di atas, bukan satu per
+        | sebab. Setiap perbaikan berakhir di tempat yang sama -- menekan
+        | Simpan sekali lagi -- jadi mengulanginya di tiap sebab hanya
+        | memanjangkan toast tanpa menambah apa pun.
+        */
+        if ($kalimat !== []) {
+            $kalimat[] = __('other_payment_messages.attachment_retry');
+        }
+
         return $kalimat === [] ? null : implode(' ', $kalimat);
     }
 
     /**
-     * Nama dan sebabnya, dibatasi tiga supaya toast tetap terbaca.
+     * Teks sebab tiap kegagalan, dirapikan supaya bisa dibandingkan.
      *
-     * Selebihnya disebut jumlahnya saja; seluruhnya selalu ada di log.
+     * @param  array<int, array{nama: string, alasan: string}>  $gagal
+     * @return \Illuminate\Support\Collection<int, string>
+     */
+    private function sebabLampiran(array $gagal)
+    {
+        return collect($gagal)
+            ->map(fn (array $g): string => rtrim(trim((string) $g['alasan']), '.'));
+    }
+
+    /**
+     * Sebab, lalu nama berkas yang terkena sebab itu.
+     *
+     * $sebutNama dimatikan bila menyebut namanya tidak menambah tindakan apa
+     * pun -- lihat keterangannya di peringatanLampiran().
      *
      * @param  array<int, array{nama: string, alasan: string}>  $gagal
      */
-    private function rincianKegagalanLampiran(array $gagal): string
+    private function rincianKegagalanLampiran(array $gagal, bool $sebutNama = true): string
     {
-        $disebut = collect($gagal)
-            ->take(3)
-            ->map(fn (array $g): string => __('other_payment_messages.attachment_detail', [
-                'name' => $g['nama'],
-                'reason' => rtrim($g['alasan'], '.'),
-            ]))
-            ->implode('; ');
+        $sebab = $this->sebabLampiran($gagal);
 
-        $sisa = count($gagal) - min(count($gagal), 3);
+        return collect($gagal)
+            ->groupBy(fn (array $g, int $i): string => $sebab[$i])
+            ->map(function ($anggota, string $alasan) use ($sebutNama): string {
+                if (!$sebutNama) {
+                    return $alasan . '.';
+                }
 
-        if ($sisa > 0) {
-            $disebut .= '; ' . __('other_payment_messages.attachment_and_more', ['count' => $sisa]);
-        }
+                $nama = $anggota->take(3)->pluck('nama')->implode(', ');
 
-        return rtrim($disebut, '.') . '.';
+                $sisa = $anggota->count() - min($anggota->count(), 3);
+
+                if ($sisa > 0) {
+                    $nama .= ', ' . __('other_payment_messages.attachment_and_more', ['count' => $sisa]);
+                }
+
+                return __('other_payment_messages.attachment_detail', [
+                    'reason' => $alasan,
+                    'names' => $nama,
+                ]) . '.';
+            })
+            ->implode(' ');
     }
 
     /**
@@ -2039,32 +2668,22 @@ class OtherPaymentController extends Controller
     private function aturanIsian(?int $abaikanId = null): array
     {
         /*
-        | Syaratnya HARUS sama persis dengan indeks parsial
-        | other_payments_other_payment_number_unique -- lihat migrasi
-        | 2026_11_24_100000.
+        | NOMOR DOKUMEN TIDAK ADA DI SINI, dan $abaikanId karena itu tidak
+        | lagi dipakai aturan mana pun.
         |
-        | Dua aturan yang berbeda sedikit saja menghasilkan keadaan yang
-        | paling membingungkan: pemeriksaan di sini meloloskan nomornya, lalu
-        | basis data menolaknya dengan pesan yang jauh lebih kasar -- atau
-        | sebaliknya, layar menolak nomor yang sebenarnya bebas.
+        | Nomornya diterbitkan OtherPaymentNumberService saat simpan pertama
+        | dan tidak pernah berubah sesudahnya. Nomor yang dikirim layar
+        | diabaikan -- bukan ditolak, sebab menolaknya hanya akan
+        | menggagalkan simpan pada peramban yang masih memuat halaman versi
+        | lama, padahal nomor yang dikirimnya memang tidak akan dipakai.
         |
-        | Nomor dilepaskan oleh tiga keadaan: vouchernya sudah dihapus,
-        | ditolak, atau dibatalkan. Ketiganya berarti voucher itu tidak akan
-        | pernah hidup kembali, jadi nomornya tidak perlu ditahan.
+        | Parameternya dipertahankan supaya pemanggilan di update() tidak
+        | perlu dibedakan dari store(), dan supaya aturan unik gampang
+        | dipasang kembali kalau kelak nomornya boleh disunting lagi.
         */
-        $unik = Rule::unique('other_payments', 'other_payment_number')
-            ->whereNull('deleted_at')
-            ->whereNotIn('status', [
-                OtherPayment::STATUS_REJECTED,
-                OtherPayment::STATUS_CANCELLED,
-            ]);
-
-        if ($abaikanId) {
-            $unik->ignore($abaikanId);
-        }
+        unset($abaikanId);
 
         return [
-            'other_payment_number' => ['required', 'string', 'max:100', $unik],
             'date' => ['required', 'date'],
 
             /* NOMOR akun Accurate, bukan id internalnya. */
@@ -2100,7 +2719,39 @@ class OtherPaymentController extends Controller
             | punya baris 1, Claim B juga -- sehingga daftar item yang rata
             | tidak punya cara menyebut baris mana milik dokumen mana.
             */
-            'sources' => ['required', 'array', 'min:1'],
+            'sources' => [
+                'required',
+                'array',
+                'min:1',
+
+                /*
+                | SATU VOUCHER, SATU JENIS SUMBER.
+                |
+                | Sampai sekarang aturan ini hanya dijaga layar: create.vue
+                | memegang satu jenisTerpilih, jadi himpunan yang terkirim
+                | selalu sejenis. Server menerima apa adanya.
+                |
+                | Itu cukup selama jenis sumber tidak menentukan apa pun. Sejak
+                | alur approval boleh dibedakan per jenis sumber, voucher
+                | bersumber campur jadi tidak punya jenis -- ia hanya cocok
+                | dengan alur "berlaku semua sumber", dan kalau alur itu tidak
+                | ada, pengajuannya tertolak di tahap yang jauh dari sebabnya.
+                | Lebih baik ditolak di sini, saat orangnya masih melihat
+                | daftar dokumen yang baru ia pilih.
+                */
+                function ($attribute, $value, $fail) {
+                    $jenis = collect(is_array($value) ? $value : [])
+                        ->map(fn ($baris) => strtoupper(trim((string) ($baris['document_type'] ?? ''))))
+                        ->filter(fn ($kode) => $kode !== '')
+                        ->unique();
+
+                    if ($jenis->count() > 1) {
+                        $fail(__('other_payment_messages.sources_single_type', [
+                            'types' => $jenis->implode(', '),
+                        ]));
+                    }
+                },
+            ],
             'sources.*.document_type' => ['required', 'string', 'max:20'],
             'sources.*.public_id' => ['required', 'string', 'max:512'],
 
@@ -2362,8 +3013,15 @@ class OtherPaymentController extends Controller
      */
     private function isianVoucher(array $validated): array
     {
+        /*
+        | TANPA other_payment_number.
+        |
+        | Dipakai store() maupun update(). Di store() nomornya ditambahkan
+        | terpisah oleh penerbitnya; di update() ia memang tidak boleh ikut
+        | tertulis, sebab nomor yang sudah terbit sudah terlanjur ada di
+        | Accurate, di email approver, dan di berkas fisik Finance.
+        */
         return [
-            'other_payment_number' => trim((string) $validated['other_payment_number']),
             'date' => $validated['date'],
             'cash_bank_account_no' => trim((string) $validated['cash_bank_account_no']),
             'cash_bank_account_name' => $validated['cash_bank_account_name'] ?? null,
@@ -2720,6 +3378,19 @@ class OtherPaymentController extends Controller
         */
         $bolehMemutuskan = $this->bolehMemutuskan($user, $otherPayment);
 
+        /*
+        | Dibaca sekali, dipakai dua kunci: kodenya dan labelnya. Relasinya
+        | dipakai bila sudah dimuat supaya daftar sepanjang apa pun tetap
+        | satu query tambahan, bukan satu per baris.
+        */
+        $jenisDokumen = ($otherPayment->relationLoaded('sources')
+            ? $otherPayment->sources->pluck('document_type')
+            : $otherPayment->sources()->pluck('document_type'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
+
         return [
             'public_id' => $otherPayment->encrypted_id,
             'other_payment_number' => $otherPayment->other_payment_number,
@@ -2737,9 +3408,24 @@ class OtherPaymentController extends Controller
                 ? $otherPayment->sources->pluck('source_number')->filter()->values()->all()
                 : $otherPayment->sources()->pluck('source_number')->filter()->values()->all(),
 
-            'document_types' => $otherPayment->relationLoaded('sources')
-                ? $otherPayment->sources->pluck('document_type')->unique()->values()->all()
-                : $otherPayment->sources()->pluck('document_type')->unique()->values()->all(),
+            'document_types' => $jenisDokumen,
+
+            /*
+            | Yang DIBACA ORANG. Kodenya di atas tetap dikirim -- layar
+            | memakainya untuk membandingkan jenis, dan kode itu tidak boleh
+            | ikut berubah saat labelnya diperhalus -- tetapi yang tampil di
+            | daftar dan di modal rincian adalah labelnya.
+            |
+            | Diterjemahkan DI SINI, bukan di layar. Petanya tinggal di
+            | config/other_payment.php dan registry sudah membacanya;
+            | menyalinnya ke frontend berarti dua tempat yang suatu hari
+            | menjauh diam-diam, dan jenis yang baru ditambahkan akan muncul
+            | sebagai kode mentah di layar tanpa ada yang menyadarinya.
+            */
+            'document_type_labels' => array_map(
+                fn (string $kode): string => $this->registry->labelUntukTampilan($kode),
+                $jenisDokumen,
+            ),
 
             'branch' => $otherPayment->branchData
                 ? trim(
@@ -2862,19 +3548,33 @@ class OtherPaymentController extends Controller
             | menyembunyikan perbedaan itu saat tiba waktunya.
             */
             'can_return_for_revision' => $bolehMemutuskan,
+
+            /*
+            | Membatalkan: IZIN + CAKUPAN + status APPROVED, bukan rantai
+            | approval. Yang membatalkan bukan penilai berikutnya --
+            | rantainya sudah habis -- melainkan pemegang izin
+            | other_payment.cancel, dan hanya atas voucher yang sudah lolos
+            | seluruh tahapnya.
+            */
+            'can_cancel' => $statusSekarang === OtherPayment::STATUS_APPROVED
+                && $this->bolehAksi($user, 'other_payment.cancel', $otherPayment),
         ];
     }
 
     /**
      * Orang ini approver tahap yang sedang menunggu pada voucher ini.
      *
-     * Izin diperiksa lebih dulu supaya pemegang baris approval yang izinnya
-     * sudah dicabut tidak lagi ditawari tombolnya -- rantai approval dibekukan
-     * saat pengajuan, sedangkan izin bisa berubah kapan saja sesudahnya.
+     * RANTAI APPROVAL SAJA. Izin other_payment.approve tidak ikut memutuskan
+     * sejak 17 Desember 2026, dan izinnya sendiri sudah dihapus dari matriks:
+     * kalau namanya tercantum pada tahap yang sedang menunggu, tombolnya ada.
+     *
+     * Badge sidebar dan saringan "menunggu approval saya" memang sudah
+     * membaca rantai sejak awal; memeriksa izin di sini berarti dua sumber
+     * kebenaran menjawab satu pertanyaan yang sama dengan jawaban berbeda.
      */
     private function bolehMemutuskan(?object $user, OtherPayment $otherPayment): bool
     {
-        if (!$user || !$user->hasPermission('other_payment.approve')) {
+        if (!$user) {
             return false;
         }
 
@@ -3415,15 +4115,14 @@ class OtherPaymentController extends Controller
      */
     private function penggunaHo($user): bool
     {
-        $scope = strtoupper(trim((string) ($user->getPermissionScope('other_payment.view') ?? 'NONE')));
-
-        if ($scope === 'ALL') {
-            return true;
-        }
-
-        [$idCabang] = $this->cakupanPengguna($user);
-
-        return $idCabang->contains(PettyCash::HO_BRANCH_ID);
+        /*
+        | Diteruskan ke UserHomeAccess, tidak dihitung di sini.
+        |
+        | Petty Cash menanyakan hal yang sama sejak 22 Desember 2026 -- untuk
+        | memutuskan tampilnya saringan "belum dijadikan Other Payment" -- dan
+        | dua salinan akan berpisah jalan pada suntingan berikutnya.
+        */
+        return UserHomeAccess::mencakupHo($user, 'other_payment.view');
     }
 
     private function terapkanBatasAkses($query, $user): void

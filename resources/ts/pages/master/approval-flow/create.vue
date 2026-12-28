@@ -15,11 +15,15 @@ import { getApiErrorMessage } from '@/utils/apiHelper'
 import { formatNumberWithoutRp } from '@/utils/textFormatter'
 import {
   documentTypeCategorySource,
+  documentTypeSourceTypeOptions,
+  documentTypeSupportsRequesterApprover,
   documentTypeUsesAreaMatrix,
+  documentTypeUsesSourceType,
   documentTypeUsesTransactionCategory,
   getApprovalFlowDocumentTypeLabel,
   getApprovalFlowModuleCode,
   getDefaultApprovalFlowDocumentType,
+  getSourceTypeLabel,
   loadApprovalFlowDocumentTypes,
   normalizeApprovalFlowDocumentType,
 } from '@/utils/approvalFlowDocumentType'
@@ -81,7 +85,7 @@ interface SpecialDocumentTypeOption {
 | diisi seluruh akun aktifnya saat approval dibuat.
 */
 interface ApproverForm {
-  approver_type: 'ROLE' | 'USER' | 'DEPARTMENT'
+  approver_type: 'ROLE' | 'USER' | 'DEPARTMENT' | 'REQUESTER'
   approver_id: number | null
   approver_scope: ApproverScope
   branch_ids: number[]
@@ -114,6 +118,13 @@ interface ApprovalStepForm {
 
 interface ApprovalFlowForm {
   document_type: string
+
+  /*
+  | Jenis dokumen SUMBER yang alur ini berlaku untuknya. Kosong berarti
+  | "berlaku untuk semua jenis sumber" -- itu nilai sah, bukan isian yang
+  | belum diisi.
+  */
+  source_document_type: string
 
   permission_module_id: number | null
   permission_module_code: string
@@ -232,7 +243,7 @@ const approverScopeOptions = [
   },
 ]
 
-const approverTypeOptions = [
+const approverTypeDasar = [
   { title: 'Role', value: 'ROLE' },
   { title: 'User', value: 'USER' },
 
@@ -331,6 +342,7 @@ const makeLocalKey = (): string => {
 
 const form = reactive<ApprovalFlowForm>({
   document_type: getInitialDocumentType(),
+  source_document_type: '',
   permission_module_id: null,
   permission_module_code: '',
   permission_module_name: '',
@@ -458,12 +470,61 @@ const loadPermissionModule = async (): Promise<void> => {
 const usesAreaMatrix = computed(() => documentTypeUsesAreaMatrix(form.document_type))
 
 /*
+| "Pemohon" hanya ditawarkan pada jenis dokumen yang generatornya tahu cara
+| mencairkannya -- hari ini Other Payment saja.
+|
+| Disembunyikan, bukan dinonaktifkan: pilihan yang terlihat tetapi menolak
+| saat dipilih memaksa orang menebak sebabnya, dan di sini sebabnya bukan
+| sesuatu yang bisa ia perbaiki dari layar ini.
+|
+| Penjaga sebenarnya ada di server. Yang ini membereskan layar.
+*/
+const approverTypeOptions = computed(() => {
+  if (!documentTypeSupportsRequesterApprover(form.document_type))
+    return approverTypeDasar
+
+  return [
+    ...approverTypeDasar,
+    {
+      title: 'Pemohon (dari dokumen sumber)',
+      value: 'REQUESTER',
+    },
+  ]
+})
+
+/*
  * Keterangan transaksi hanya dipakai jenis dokumen tertentu (FPU). Penentunya
  * master permission module, bukan pemeriksaan jenis dokumen di sini.
  */
 const usesTransactionCategory = computed(
   () => documentTypeUsesTransactionCategory(form.document_type),
 )
+
+/*
+ * Jenis dokumen sumber hanya dipakai modul yang merangkum dokumen lain
+ * (Other Payment, Jurnal Umum). Penentunya master permission module.
+ */
+const usesSourceType = computed(
+  () => documentTypeUsesSourceType(form.document_type),
+)
+
+/*
+ * "Semua jenis sumber" sengaja ditaruh di depan sebagai nilai kosong, bukan
+ * dititipkan ke backend sebagai salah satu kode: ia memang ketiadaan
+ * batasan, dan itulah keadaan seluruh alur yang sudah ada.
+ */
+const sourceTypeOptions = computed(() => [
+  { title: 'Semua jenis sumber', value: '' },
+  ...documentTypeSourceTypeOptions(form.document_type),
+])
+
+/* Label untuk panel Preview Flow. */
+const sourceTypePreview = computed(() => {
+  if (!form.source_document_type)
+    return 'Semua jenis sumber'
+
+  return getSourceTypeLabel(form.document_type, form.source_document_type)
+})
 
 const transactionCategoryOptions = ref<TransactionCategoryOption[]>([])
 const isLoadingTransactionCategory = ref(false)
@@ -602,6 +663,18 @@ const applyDocumentTypeDefaults = (): void => {
   else if (!form.area_type) {
     form.area_type = 'HO'
   }
+
+  /*
+   * Jenis sumber milik jenis dokumen lama tidak akan pernah cocok di sini.
+   * Dibiarkan, alurnya tersimpan terikat pada sumber yang bukan miliknya --
+   * dan tidak satu pun dokumen akan cocok dengannya.
+   */
+  if (
+    !documentTypeUsesSourceType(normalizedType)
+    || !documentTypeSourceTypeOptions(normalizedType)
+      .some(jenis => jenis.value === form.source_document_type)
+  )
+    form.source_document_type = ''
 
   /*
    * Keterangan transaksi hanya dipakai sebagian jenis dokumen. Untuk yang
@@ -936,7 +1009,22 @@ const removeApprover = (stepIndex: number, approverIndex: number): void => {
 }
 
 const onApproverTypeChange = (stepIndex: number, approverIndex: number): void => {
-  form.steps[stepIndex].approvers[approverIndex].approver_id = null
+  const approver = form.steps[stepIndex].approvers[approverIndex]
+
+  approver.approver_id = null
+
+  /*
+  | Step "Pemohon" dikembalikan ke cakupan GLOBAL beserta daftar cabangnya.
+  |
+  | Generator memang mengabaikan cakupan pada step ini -- pemohonnya sudah
+  | satu orang tertentu, bukan daftar yang perlu disaring cabangnya. Tetapi
+  | nilai yang tertinggal dari pilihan sebelumnya akan tetap tersimpan, lalu
+  | terbaca sebagai aturan oleh orang berikutnya yang membuka alurnya.
+  */
+  if (approver.approver_type === 'REQUESTER') {
+    approver.approver_scope = 'GLOBAL'
+    approver.branch_ids = []
+  }
 }
 
 const onApproverScopeChange = (stepIndex: number, approverIndex: number): void => {
@@ -1079,7 +1167,13 @@ const validateForm = (): boolean => {
         return false
       }
 
-      if (!approver.approver_id) {
+      /*
+      | Step "Pemohon" tidak menunjuk siapa-siapa: orangnya baru diketahui
+      | saat rantai dibekukan, dari dokumen sumber voucher itu sendiri.
+      | Menuntut nama di sini berarti menuntut admin menebak pemohon dokumen
+      | yang belum ada.
+      */
+      if (approver.approver_type !== 'REQUESTER' && !approver.approver_id) {
         showErrorToast({
           title: 'Validasi Gagal',
           text: `Approver pada step ${stepIndex + 1}, approver ${approverIndex + 1} wajib dipilih.`,
@@ -1130,6 +1224,15 @@ const validateForm = (): boolean => {
 const buildPayload = () => {
   return {
     document_type: form.document_type,
+
+    /*
+    | Dikirim kosong bila modulnya tidak memakai kriteria ini. Server pun
+    | membuangnya menjadi NULL, tapi membereskannya di sini membuat payload
+    | yang terlihat di Network sama dengan yang tersimpan.
+    */
+    source_document_type: usesSourceType.value
+      ? (form.source_document_type || null)
+      : null,
 
     permission_module_id:
       form.permission_module_id,
@@ -1431,6 +1534,36 @@ const formatAmount = (value: number | string | null | undefined): string => {
                       ? ['Module belum tersedia']
                       : []
                   "
+                />
+              </VCol>
+
+              <!--
+                Jenis dokumen sumber hanya relevan bagi modul yang merangkum
+                dokumen lain. Isinya datang dari config modulnya sendiri,
+                bukan daftar yang ditulis di layar ini.
+
+                LETAKNYA DI KARTU INI, bukan di kartu Kondisi Matrix.
+                Kartu itu ber-v-if="usesAreaMatrix", dan justru modul yang
+                paling membutuhkan kriteria ini -- Other Payment -- memakai
+                matriks MATI, sehingga kolomnya ikut tersembunyi di sana.
+              -->
+              <VCol
+                v-if="usesSourceType"
+                cols="12"
+                md="6"
+              >
+                <VSelect
+                  v-model="form.source_document_type"
+                  label="Berlaku untuk sumber"
+                  :items="sourceTypeOptions"
+                  item-title="title"
+                  item-value="value"
+                  density="comfortable"
+                  prepend-inner-icon="tabler-file-import"
+                  :disabled="submitLoading"
+                  :menu-props="{ location: 'bottom', offset: 8, maxHeight: 300 }"
+                  hint="Pilih Semua bila alur ini berlaku untuk semua jenis dokumen sumber."
+                  persistent-hint
                 />
               </VCol>
 
@@ -1855,6 +1988,26 @@ const formatAmount = (value: number | string | null | undefined): string => {
                         </VCol>
 
                         <VCol
+                          v-if="approver.approver_type === 'REQUESTER'"
+                          cols="12"
+                          md="8"
+                          class="d-flex align-center"
+                        >
+                          <VAlert
+                            type="info"
+                            variant="tonal"
+                            density="compact"
+                            class="w-100"
+                          >
+                            Diisi pemohon dokumen sumber voucher ini, beserta
+                            penyiap formulirnya bila pemohonnya boleh
+                            diwakilkan. Cukup satu di antara mereka yang
+                            menyetujui.
+                          </VAlert>
+                        </VCol>
+
+                        <VCol
+                          v-else
                           cols="12"
                           md="8"
                         >
@@ -1908,7 +2061,10 @@ const formatAmount = (value: number | string | null | undefined): string => {
                         </VCol>
                       </VRow>
 
-                      <VRow class="mt-1">
+                      <VRow
+                        v-if="approver.approver_type !== 'REQUESTER'"
+                        class="mt-1"
+                      >
                         <VCol
                           cols="12"
                           md="4"
@@ -2066,7 +2222,7 @@ const formatAmount = (value: number | string | null | undefined): string => {
                               <VSelect
                                 v-model="special.approver_type"
                                 label="Tipe Approver *"
-                                :items="approverTypeOptions"
+                                :items="approverTypeDasar"
                                 item-title="title"
                                 item-value="value"
                                 density="comfortable"
@@ -2173,6 +2329,28 @@ const formatAmount = (value: number | string | null | undefined): string => {
                     size="small"
                   >
                     {{ form.is_active ? 'Aktif' : 'Nonaktif' }}
+                  </VChip>
+                </div>
+              </div>
+
+              <!--
+                Ikut diringkas supaya pembuatnya bisa memastikan alur ini
+                memang untuk sumber yang ia maksud, sebelum disimpan.
+              -->
+              <div
+                v-if="usesSourceType"
+                class="summary-item"
+              >
+                <div class="summary-label">
+                  Berlaku untuk sumber
+                </div>
+                <div class="summary-value">
+                  <VChip
+                    color="secondary"
+                    variant="tonal"
+                    size="small"
+                  >
+                    {{ sourceTypePreview }}
                   </VChip>
                 </div>
               </div>

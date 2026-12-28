@@ -3,8 +3,12 @@
 namespace App\Services\OtherPayment;
 
 use App\Models\OtherPaymentSource;
+use App\Models\User;
+use App\Services\FundRequest\PettyCash\PettyCashEligibilityService;
+use App\Support\UserHomeAccess;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
@@ -23,6 +27,13 @@ use Illuminate\Validation\ValidationException;
 */
 class OtherPaymentSourceRegistry
 {
+    /**
+     * Nama pengguna yang sudah pernah dicari, selama permintaan ini saja.
+     *
+     * @var array<int, string|null>
+     */
+    private array $cacheNamaUser = [];
+
     /**
      * Seluruh jenis dokumen, terurut untuk ditampilkan.
      *
@@ -81,6 +92,38 @@ class OtherPaymentSourceRegistry
             ->all();
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Bolehkah akun ini mengangkat jenis dokumen tertentu
+    |--------------------------------------------------------------------------
+    | Dua syarat, dan keduanya perlu:
+    |
+    | 1. Izin other_payment.create. Siapa "PIC"-nya tidak pernah dipaku di
+    |    kode -- yang menentukan matriks izin, jadi memindahkan orangnya tidak
+    |    menuntut rilis.
+    | 2. Jenis dokumennya memang tersedia baginya, yaitu tersediaUntuk() yang
+    |    SAMA dengan yang mengisi pilihan di formulir Other Payment. Akun yang
+    |    hanya memegang cabang tidak memperoleh jenis ber-ho_only.
+    |
+    | Dipakai modul LAIN untuk memutuskan apakah saringan "belum dijadikan
+    | Other Payment" perlu ditampilkan. Ditaruh di sini, bukan disimpulkan
+    | ulang di sana: saringan yang lebih longgar daripada formulirnya akan
+    | menawarkan pekerjaan yang orangnya tidak akan temukan saat membuka
+    | formulir itu.
+    |--------------------------------------------------------------------------
+    */
+    public function bolehMengangkat(string $kode, $user): bool
+    {
+        if (!$user || !$user->hasPermission('other_payment.create')) {
+            return false;
+        }
+
+        $kode = strtoupper(trim($kode));
+
+        return collect($this->tersediaUntuk(UserHomeAccess::mencakupHo($user)))
+            ->contains(fn (array $jenis): bool => $jenis['code'] === $kode);
+    }
+
     public function has(string $kode): bool
     {
         return array_key_exists(
@@ -114,6 +157,29 @@ class OtherPaymentSourceRegistry
         return $this->get($kode)['label'] ?? $kode;
     }
 
+    /**
+     * Label untuk DITAMPILKAN, yang tidak pernah melempar.
+     *
+     * label() memanggil get(), dan get() melempar ValidationException untuk
+     * kode yang tidak terdaftar. Itu benar di jalur yang sedang memeriksa
+     * pilihan orang -- jenis karangan memang harus ditolak di sana.
+     *
+     * Tetapi di jalur TAMPILAN akibatnya jauh lebih besar daripada
+     * masalahnya: voucher lama yang jenisnya kelak dicabut dari config akan
+     * menggagalkan SELURUH halaman daftar, bukan satu barisnya, dengan pesan
+     * "jenis dokumen tidak terdaftar" yang tidak ada hubungannya dengan apa
+     * pun yang sedang dilakukan orangnya. Voucher itu tetap harus bisa
+     * dibaca -- uangnya sungguh pernah keluar.
+     *
+     * Kode yang tidak dikenal karena itu ditampilkan apa adanya.
+     */
+    public function labelUntukTampilan(string $kode): string
+    {
+        $kode = strtoupper(trim($kode));
+
+        return $this->has($kode) ? $this->label($kode) : $kode;
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Dokumen yang layak diangkat
@@ -145,9 +211,13 @@ class OtherPaymentSourceRegistry
         | Dibaca dari other_payment_sources, bukan dari kepala voucher: satu Other Payment bisa
         | mencairkan beberapa dokumen sekaligus, dan daftarnya ada di sana.
         |
-        | Saringannya cukup released_at -- nisan itu DIISI saat vouchernya
-        | dihapus atau dibatalkan, jadi ia sekaligus mewakili kedua keadaan
-        | yang dulu diperiksa terpisah lewat deleted_at dan status.
+        | Saringannya cukup released_at -- nisan itu DIISI pada setiap
+        | keadaan yang mengakhiri voucher: dihapus, dibatalkan, dan (sejak
+        | 17 Des 2026) ditolak approver. Jadi ia sekaligus mewakili ketiga
+        | keadaan yang dulu diperiksa terpisah lewat deleted_at dan status.
+        |
+        | Dikosongkan tanpa memandang jenis dokumennya, jadi FPU, Claim, dan
+        | Petty Cash dilepas lewat jalur yang sama persis.
         */
         $sudahTerpakai = OtherPaymentSource::query()
             ->where('document_type', $jenis['code'])
@@ -215,6 +285,91 @@ class OtherPaymentSourceRegistry
      *
      * @return array<string, mixed>
      */
+    /*
+    |--------------------------------------------------------------------------
+    | Siapa yang berdiri di step approval bertipe "Pemohon"
+    |--------------------------------------------------------------------------
+    | Mengembalikan akun, bukan id, karena pembekuan rantai di hilir menyimpan
+    | nama penyetuju sebagai salinan -- dan salinan itu harus dibaca dari akun
+    | yang sama yang dipakai menyaring keaktifannya, bukan dari kueri kedua
+    | yang bisa menjawab berbeda.
+    |
+    | SATU ATAU DUA ORANG, dan yang menentukan aturan perwakilan yang sudah
+    | berlaku di Petty Cash: pemohon ber-role level 3 ke atas boleh diwakilkan
+    | penyiap formulirnya, level di bawahnya wajib sendiri. Keduanya dibekukan
+    | pada step yang sama; mode ANY membuat salah satu cukup.
+    |
+    | Aturannya DIBACA dari PettyCashEligibilityService, bukan ditulis ulang:
+    | ambang levelnya satu konstanta di sana, dan dua salinan akan berpisah
+    | jalan pada perubahan berikutnya -- yang terlihat pengguna adalah
+    | perwakilan yang boleh membuat dokumennya tetapi tidak boleh
+    | menyetujuinya.
+    |
+    | Kosong bila pemohonnya tidak bisa ditentukan. Pemanggilnya yang
+    | melaporkan -- di sini tidak ada nama step untuk disebut dalam pesannya.
+    |
+    | @return Collection<int, User>
+    |--------------------------------------------------------------------------
+    */
+    public function penyetujuPemohon(string $kode, Model $dokumen): Collection
+    {
+        $jenis = $this->get($kode);
+
+        $pemohonId = (int) ($dokumen->{$jenis['requester_column'] ?? ''} ?? 0);
+
+        if ($pemohonId <= 0 && !empty($jenis['requester_fallback_column'])) {
+            $pemohonId = (int) ($dokumen->{$jenis['requester_fallback_column']} ?? 0);
+        }
+
+        if ($pemohonId <= 0) {
+            return collect();
+        }
+
+        $ids = [$pemohonId];
+
+        /*
+        | Perwakilan hanya diikutsertakan bila ia MEMANG orang lain. Pada
+        | petty cash yang diisi pemohonnya sendiri, claim_requester_id dan
+        | created_by menunjuk orang yang sama -- dan baris kedua untuk orang
+        | yang sama hanya akan dibuang penyaring duplikat di hilir, setelah
+        | sempat menempuh satu kueri level role yang tidak perlu.
+        */
+        $wakilId = !empty($jenis['representative_column'])
+            ? (int) ($dokumen->{$jenis['representative_column']} ?? 0)
+            : 0;
+
+        if ($wakilId > 0 && $wakilId !== $pemohonId) {
+            $wajibSendiri = app(PettyCashEligibilityService::class)
+                ->wajibBuatSendiri([$pemohonId])[$pemohonId] ?? true;
+
+            if (!$wajibSendiri) {
+                $ids[] = $wakilId;
+            }
+        }
+
+        /* Urutan pemohon-dulu dipertahankan supaya riwayatnya terbaca. */
+        $akun = User::query()->whereIn('id', $ids)->get()->keyBy('id');
+
+        return collect($ids)
+            ->map(fn (int $id) => $akun->get($id))
+            ->filter()
+            ->values();
+    }
+
+    /**
+     * Aksi milik pemohon yang ikut berjalan saat ia menyetujui, bila ada.
+     *
+     * Dibaca controller, bukan dijalankan di sini: registry ini menjawab
+     * "apa", sementara "kapan" dan "di dalam transaksi mana" adalah urusan
+     * jalur persetujuannya.
+     */
+    public function aksiPersetujuanPemohon(string $kode): ?string
+    {
+        $aksi = $this->get($kode)['on_requester_approval'] ?? null;
+
+        return is_string($aksi) && $aksi !== '' ? $aksi : null;
+    }
+
     public function ringkasan(string $kode, Model $dokumen): array
     {
         $jenis = $this->get($kode);
@@ -281,9 +436,31 @@ class OtherPaymentSourceRegistry
             $dokumen->loadMissing('attachments');
         }
 
+        /*
+        | Pemohon dibaca dari kolom yang DITUNJUK config, bukan dari pembuat
+        | formulirnya. Untuk petty cash keduanya bisa berbeda orang: yang
+        | mengetikkan formulir belum tentu yang uangnya. Kolomnya sama persis
+        | dengan yang dipakai step approval bertipe REQUESTER -- satu
+        | ketetapan, supaya layar dan rantai approval tidak pernah menyebut
+        | dua orang yang berbeda sebagai pemohon dokumen yang sama.
+        */
+        $idPemohon = $this->idDariKolom($dokumen, $jenis['requester_column'] ?? null);
+
+        if ($idPemohon <= 0) {
+            $idPemohon = $this->idDariKolom($dokumen, $jenis['requester_fallback_column'] ?? null);
+        }
+
+        $idPenyiap = $this->idDariKolom($dokumen, $jenis['representative_column'] ?? null);
+
         return [
             'document_type' => $jenis['code'],
             'document_type_label' => $jenis['label'],
+
+            /*
+            | Kolom mana yang berarti bagi jenis dokumen ini. Layar menyusun
+            | ringkasannya dari daftar ini, bukan dari daftar tetapnya sendiri.
+            */
+            'detail_fields' => $this->kolomRincian($jenis),
 
             'id' => $dokumen->getKey(),
             'number' => (string) $dokumen->{$jenis['number_column']},
@@ -312,7 +489,15 @@ class OtherPaymentSourceRegistry
             'total_amount' => (float) $dokumen->total_amount,
             'notes' => $dokumen->notes,
 
-            'requester' => $dokumen->creator->name ?? null,
+            'requester' => $this->namaUser($idPemohon) ?? ($dokumen->creator->name ?? null),
+
+            /*
+            | Penyiap formulirnya, dan HANYA bila memang orang lain --
+            | "diwakilkan oleh dirinya sendiri" tidak menjelaskan apa pun.
+            */
+            'prepared_by' => ($idPenyiap > 0 && $idPenyiap !== $idPemohon)
+                ? $this->namaUser($idPenyiap)
+                : null,
 
             'received_at' => $dokumen->received_at,
             'scheduled_payment_date' => $dokumen->scheduled_payment_date,
@@ -351,6 +536,23 @@ class OtherPaymentSourceRegistry
                 ->map(fn (array $baris, int $urutan): array => [
                     'no' => $urutan + 1,
 
+                    /*
+                    | Kelompok baris, dibawa apa adanya.
+                    |
+                    | Petty cash memecah barisnya sampai ke item claim, dan
+                    | tanpa penanda ini yang memilih akun untuk baris ke-5
+                    | tidak punya cara tahu item itu milik claim yang mana.
+                    | Dokumen yang barisnya memang tidak berkelompok (FPU,
+                    | Claim) mengirim null, dan layar tidak menggambar
+                    | kepala kelompok apa pun.
+                    */
+                    'group_key' => $baris['group_key'] ?? null,
+                    'group_number' => $baris['group_number'] ?? null,
+                    'group_subject' => $baris['group_subject'] ?? null,
+                    'group_amount' => isset($baris['group_amount'])
+                        ? (float) $baris['group_amount']
+                        : null,
+
                     'date' => $baris['date'] instanceof \DateTimeInterface
                         ? $baris['date']->format('Y-m-d')
                         : ($baris['date'] ?? null),
@@ -381,6 +583,13 @@ class OtherPaymentSourceRegistry
             ->values()
             ->map(fn ($item, int $urutan): array => [
                 'no' => $urutan + 1,
+
+                /* Barisnya tidak berkelompok -- lihat jalur di atas. */
+                'group_key' => null,
+                'group_number' => null,
+                'group_subject' => null,
+                'group_amount' => null,
+
                 'date' => optional($item->date)->toDateString() ?? $item->date,
                 'description' => $item->description,
 
@@ -535,6 +744,57 @@ class OtherPaymentSourceRegistry
         if ($ada !== []) {
             $dokumen->loadMissing($ada);
         }
+    }
+
+    /*
+    | Nilai sebuah kolom id sebagai bilangan bulat, 0 bila kolomnya tidak
+    | disetel di config atau memang kosong. Nama kolom kosong tidak pernah
+    | dilemparkan ke model: getAttribute('') bukan pertanyaan yang berarti.
+    */
+    private function idDariKolom(Model $dokumen, ?string $kolom): int
+    {
+        $kolom = trim((string) $kolom);
+
+        return $kolom === '' ? 0 : (int) ($dokumen->{$kolom} ?? 0);
+    }
+
+    /*
+    | Nama seorang pengguna, diingat selama permintaan ini.
+    |
+    | Satu voucher bisa merangkum beberapa dokumen dengan pemohon yang sama;
+    | tanpa ingatan ini masing-masing menimbulkan kuerinya sendiri.
+    */
+    private function namaUser(int $id): ?string
+    {
+        if ($id <= 0) {
+            return null;
+        }
+
+        if (!array_key_exists($id, $this->cacheNamaUser)) {
+            $this->cacheNamaUser[$id] = User::query()->whereKey($id)->value('name');
+        }
+
+        return $this->cacheNamaUser[$id];
+    }
+
+    /*
+    | Kolom yang berarti bagi satu jenis dokumen, beserta urutannya.
+    |
+    | Jenis yang tidak menyetelnya mendapat daftar penuh: kolom yang hilang
+    | diam-diam jauh lebih sulit disadari daripada kolom yang berisi "-".
+    */
+    private function kolomRincian(array $jenis): array
+    {
+        $kolom = $jenis['detail_fields'] ?? null;
+
+        if (is_array($kolom) && $kolom !== []) {
+            return array_values(array_map('strval', $kolom));
+        }
+
+        return [
+            'date', 'subject', 'branch', 'department', 'transaction_category',
+            'requester', 'received_at', 'scheduled_payment_date', 'total_amount',
+        ];
     }
 
     private function namaCabang(Model $dokumen): ?string

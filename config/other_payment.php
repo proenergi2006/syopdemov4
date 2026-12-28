@@ -52,6 +52,51 @@ return [
     | sesudah dicairkan (DISBURSED/PAID) sudah tidak perlu lagi.
     |--------------------------------------------------------------------------
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Siapa "pemohon" dokumen ini
+    |--------------------------------------------------------------------------
+    | Dibaca HANYA oleh step approval bertipe REQUESTER. Bila alurnya tidak
+    | memakai tipe itu, ketiga kunci di bawah tidak pernah disentuh.
+    |
+    | requester_column
+    |     Kolom berisi id orang yang uangnya. Untuk petty cash itu BUKAN
+    |     pembuat formulirnya: satu petty cash dibuat untuk satu pemohon
+    |     claim, dan orang itulah yang mengambil uangnya.
+    |
+    | requester_fallback_column
+    |     Dibaca bila kolom di atas kosong. FPU dan Claim diajukan sendiri
+    |     oleh pemohonnya, jadi submitted_by sudah benar -- tetapi dokumen
+    |     yang entah bagaimana belum sempat terisi tetap punya pembuatnya.
+    |
+    | representative_column
+    |     Orang yang menyiapkan formulirnya atas nama pemohon. Hanya diikut-
+    |     sertakan bila pemohonnya BOLEH diwakilkan (level role >= 3, lihat
+    |     PettyCashEligibilityService::LEVEL_WAJIB_SENDIRI). null berarti
+    |     dokumen jenis ini memang tidak mengenal perwakilan.
+    |
+    | on_requester_approval
+    |     Aksi milik pemohon yang digabungkan ke persetujuannya. Hanya petty
+    |     cash yang punya: "terima uang" memang tindakan pemohon sendiri dan
+    |     tanpa izin. FPU dicairkan pemegang cash_advance.disburse dan Claim
+    |     dibayar pemegang claim.pay -- keduanya meja Finance, bukan pemohon,
+    |     jadi tidak ada yang boleh ikut berjalan di sini.
+    |
+    | detail_fields
+    |     Kolom mana yang BERARTI bagi jenis dokumen ini, dan urutannya, pada
+    |     bagian "Dokumen Sumber" di layar. Bukan sekadar rapi: kolom yang
+    |     tidak dikenal dokumennya selalu berisi "-", dan deretan strip
+    |     terbaca sebagai data yang hilang, bukan sebagai pertanyaan yang
+    |     memang tidak berlaku di sini. Petty cash tidak punya keterangan
+    |     transaksi maupun jadwal pembayaran, dan "berkas diterima" di sana
+    |     berarti uangnya sudah diambil -- tiga hal yang menyesatkan bila
+    |     dipajang dengan label milik FPU.
+    |
+    |     Jenis dokumen yang tidak menyetelnya mendapat daftar penuh, supaya
+    |     jenis baru tidak kehilangan kolomnya diam-diam.
+    |--------------------------------------------------------------------------
+    */
+
     'document_types' => [
         'FPU' => [
             'label' => 'FPU (Formulir Pengajuan Uang)',
@@ -61,6 +106,14 @@ return [
             'item_attachment_key' => 'cash_advance_item_id',
             'ho_only' => true,
             'sort_order' => 1,
+            'requester_column' => 'submitted_by',
+            'requester_fallback_column' => 'created_by',
+            'representative_column' => null,
+            'on_requester_approval' => null,
+            'detail_fields' => [
+                'date', 'subject', 'branch', 'department', 'transaction_category',
+                'requester', 'received_at', 'scheduled_payment_date', 'total_amount',
+            ],
         ],
 
         'CLAIM' => [
@@ -71,19 +124,36 @@ return [
             'item_attachment_key' => 'claim_item_id',
             'ho_only' => true,
             'sort_order' => 2,
+            'requester_column' => 'submitted_by',
+            'requester_fallback_column' => 'created_by',
+            'representative_column' => null,
+            'on_requester_approval' => null,
+            'detail_fields' => [
+                'date', 'subject', 'branch', 'department', 'transaction_category',
+                'requester', 'received_at', 'scheduled_payment_date', 'total_amount',
+            ],
         ],
 
         /*
         | PETTY CASH
         |
         | eligible_status-nya APPROVED, BUKAN RECEIVED seperti dua di atas --
-        | dan itu bukan kelonggaran. Petty cash memang tidak punya status
-        | RECEIVED sama sekali: alurnya DRAFT -> IN PROGRESS -> APPROVED ->
-        | DISBURSED, tanpa tahap "berkasnya diterima Finance", sebab berkasnya
-        | tidak ke mana-mana -- claim-claimnya sudah lebih dulu diterima satu
-        | per satu sebelum dirangkum ke sini. Jadi APPROVED di petty cash
-        | berarti hal yang sama dengan RECEIVED di FPU: sudah disetujui penuh
-        | dan sudah pantas dibayar.
+        | dan itu bukan kelonggaran. Petty cash punya status RECEIVED, tetapi
+        | artinya berbeda: di FPU dan Claim, RECEIVED berarti BERKASNYA sudah
+        | diterima Finance dan uangnya belum keluar; di petty cash, RECEIVED
+        | berarti UANGNYA sudah diambil pemohonnya -- tahap terakhir,
+        | sesudahnya tidak ada apa-apa lagi.
+        |
+        | Petty cash tidak punya tahap "berkasnya diterima Finance" sebab
+        | berkasnya tidak ke mana-mana: claim-claimnya sudah lebih dulu
+        | diterima satu per satu sebelum dirangkum ke sini. Jadi yang setara
+        | dengan RECEIVED di FPU justru APPROVED di sini -- sudah disetujui
+        | penuh dan sudah pantas dibayar.
+        |
+        | Memakai RECEIVED di sini akan menutup pintunya sama sekali: begitu
+        | uangnya diambil, dokumennya memang tidak pantas diangkat lagi, dan
+        | sejak 22 Desember 2026 uang itu justru TIDAK BISA diambil sebelum
+        | vouchernya terbit. Keduanya akan saling menunggu selamanya.
         |
         | item_attachment_key null: lampiran petty cash menempel pada
         | DOKUMENNYA, bukan pada baris. Bukti pengeluarannya ada di claim
@@ -99,8 +169,27 @@ return [
             'item_attachment_key' => null,
             'ho_only' => false,
             'sort_order' => 3,
+            'requester_column' => 'claim_requester_id',
+            'requester_fallback_column' => 'created_by',
+            'representative_column' => 'created_by',
+            'on_requester_approval' => 'petty_cash_receive',
+
+            /*
+            | Sama dengan kartu keterangan di modal detail modul Petty Cash:
+            | tanggal, pemohon, perihal. Cabang dan department ikut karena di
+            | sini dokumennya berdiri di antara dokumen lain -- satu voucher
+            | bisa merangkum dokumen dari cabang yang berbeda, dan di modul
+            | aslinya pertanyaan itu tidak pernah muncul.
+            |
+            | prepared_by muncul sendiri hanya bila formulirnya diwakilkan.
+            */
+            'detail_fields' => [
+                'date', 'subject', 'branch', 'department',
+                'requester', 'prepared_by', 'total_amount',
+            ],
         ],
     ],
+
 
     /*
     |--------------------------------------------------------------------------
@@ -164,6 +253,36 @@ return [
     'require_voucher_before_disbursement' => (bool) env(
         'OTHER_PAYMENT_REQUIRE_VOUCHER_BEFORE_DISBURSEMENT',
         false,
+    ),
+
+    /*
+    |--------------------------------------------------------------------------
+    | Uang kas kecil ditahan sampai vouchernya terbit
+    |--------------------------------------------------------------------------
+    | true: pemohon petty cash -- dan perwakilannya -- tidak bisa menekan
+    | "Terima Uang" sebelum ada Other Payment yang mengangkat dokumen petty
+    | cash itu.
+    |
+    | SAKELAR TERSENDIRI, BUKAN MENUMPANG YANG DI ATAS, dan alasannya ada di
+    | AppSupportOtherPaymentDisbursementGuard: yang di atas bawaannya MATI
+    | karena ia keputusan peluncuran yang menahan seluruh pencairan
+    | perusahaan, sedangkan yang ini bawaannya HIDUP karena ia aturan yang
+    | memang diminta -- urutan kerjanya di cabang sudah begitu, PIC
+    | menerbitkan voucher lebih dulu, baru pemegang kas mengeluarkan uang
+    | tunainya.
+    |
+    | Siapa "PIC"-nya tidak disebut di sini dan tidak di mana pun dalam kode:
+    | yang boleh menerbitkan voucher ditentukan izin other_payment.create
+    | lewat matriks, jadi menambah atau memindahkan orangnya tidak menuntut
+    | rilis kode.
+    |
+    | Mematikannya kelak: OTHER_PAYMENT_REQUIRE_VOUCHER_BEFORE_PETTY_CASH_RECEIVE=false
+    | pada .env, lalu `php artisan config:clear`.
+    |--------------------------------------------------------------------------
+    */
+    'require_voucher_before_petty_cash_receive' => (bool) env(
+        'OTHER_PAYMENT_REQUIRE_VOUCHER_BEFORE_PETTY_CASH_RECEIVE',
+        true,
     ),
 
     /*

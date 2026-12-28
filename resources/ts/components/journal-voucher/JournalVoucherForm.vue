@@ -40,10 +40,14 @@ import { documentStatusColor } from '@/utils/documentStatus'
 | bukan menambah -- karena itulah yang diminta, dan karena basis data
 | menegakkannya lewat indeks unik (document_type, source_id).
 |
-| AKUN DEBIT DAN KREDIT MASIH KETIKAN BEBAS. Daftarnya akan datang dari
-| Accurate Online dan endpoint-nya belum ditentukan. Keempat kolomnya sudah
-| disediakan dan sudah tersimpan; yang berubah kelak hanya jenis kolomnya --
-| dari VTextField menjadi VAutocomplete -- tanpa menyentuh server.
+| AKUN DEBIT DAN KREDIT DIPILIH DARI BAGAN AKUN ACCURATE, lewat endpoint yang
+| sama dengan Other Payment (/accurate/accounts). Tanpa penyaring jenis akun:
+| jurnal umum bisa menyentuh akun mana pun, tidak seperti kolom Kas/Bank di
+| Other Payment yang memang hanya boleh kas dan bank.
+|
+| Yang disimpan tetap empat kolom -- nomor dan nama, debit dan kredit. Nama
+| akun di Accurate bisa diubah kapan saja, dan voucher yang sudah terbit
+| harus tetap terbaca seperti saat ia dibuat.
 |--------------------------------------------------------------------------
 */
 
@@ -87,9 +91,57 @@ interface DokumenRincian {
   notes: string | null
   requester: string | null
   approved_at: string | null
+
+  /*
+  | Bukti yang menempel pada dokumen sumbernya. Hanya keterangan dan
+  | tautannya -- berkasnya diunggah dan dihapus di halaman Top Up Petty
+  | Cash, bukan di sini.
+  */
+  attachments: LampiranSumber[]
 }
 
-const { t } = useI18n()
+interface LampiranSumber {
+  id: number
+  name: string
+  size: number | null
+  url: string | null
+}
+
+const { t, te } = useI18n()
+
+/*
+| Byte menjadi angka yang bisa dibaca orang.
+|
+| Yang di bawah satu KB disebut byte-nya, tidak dibulatkan: dibulatkan,
+| berkas 300 byte terbaca "0 KB" -- benar secara angka dan tidak
+| menjelaskan apa pun.
+*/
+const ukuranBerkas = (byte: number | null): string => {
+  if (byte === null || byte < 0)
+    return ''
+
+  if (byte >= 1024 * 1024)
+    return `${(byte / (1024 * 1024)).toFixed(1)} MB`
+
+  if (byte >= 1024)
+    return `${Math.round(byte / 1024)} KB`
+
+  return `${byte} byte`
+}
+
+/* Ikon mengikuti jenis berkasnya -- gambar dan PDF dibedakan sekilas. */
+const ikonBerkas = (nama: string): string => {
+  const ekstensi = nama.split('.').pop()?.toLowerCase() ?? ''
+
+  if (['jpg', 'jpeg', 'png', 'gif', 'heic'].includes(ekstensi))
+    return 'tabler-photo'
+
+  if (ekstensi === 'pdf')
+    return 'tabler-file-type-pdf'
+
+  return 'tabler-file'
+}
+
 const router = useRouter()
 const route = useRoute()
 const permissionStore = usePermissionStore()
@@ -313,14 +365,161 @@ const keluarkanDokumen = (): void => {
 | Tahap 3 -- akun jurnal dan data voucher
 |--------------------------------------------------------------------------
 */
+
+/*
+| Satu akun dari bagan akun Accurate.
+|
+|   id   -- nomor akunnya. Dinamai "id" oleh endpointnya, bukan oleh kami.
+|   text -- nama akun berindentasi, siap tampil apa adanya.
+*/
+interface AkunAccurate {
+  id: string
+  text: string
+}
+
 const form = reactive({
   voucherNumber: '',
   date: '',
-  debitAccountNo: '',
-  debitAccountName: '',
-  creditAccountNo: '',
-  creditAccountName: '',
+
+  /*
+  | Akunnya disimpan sebagai OBJEK UTUH, bukan nomornya saja.
+  |
+  | Daftar yang ditawarkan berganti isi setiap kali orangnya mengetik
+  | pencarian baru -- hanya 30 baris yang turun sekali ambil. Kalau yang
+  | dipegang cuma nomornya, akun yang sudah dipilih akan hilang dari layar
+  | begitu ia tidak lagi ada di daftar yang sedang tampil.
+  */
+  debitAccount: null as AkunAccurate | null,
+  creditAccount: null as AkunAccurate | null,
+
   notes: '',
+})
+
+/*
+|--------------------------------------------------------------------------
+| Bagan akun Accurate
+|--------------------------------------------------------------------------
+| Endpoint yang sama dengan Other Payment, TANPA parameter account_type:
+| jurnal umum bisa menyentuh akun mana pun, sementara kolom Kas/Bank di
+| Other Payment memang hanya boleh kas dan bank.
+|
+| Satu daftar dipakai bersama kolom debit dan kolom kredit. Isinya sama
+| saja, dan dua daftar terpisah hanya menghabiskan jatah permintaan ke
+| Accurate tanpa menambah apa pun di layar. Akibat yang disengaja: mengetik
+| pencarian di kolom debit ikut mengganti isi daftar kolom kredit yang
+| sedang tertutup -- tidak terlihat, dan tidak merusak apa pun karena yang
+| sudah dipilih dipegang sebagai objek utuh.
+|--------------------------------------------------------------------------
+*/
+const akunList = ref<AkunAccurate[]>([])
+const akunLoading = ref(false)
+
+/*
+| Penanda bahwa pengambilan terakhir gagal, dipakai memunculkan tombol muat
+| ulang di dalam kolomnya. Toast saja tidak cukup: ia lewat beberapa detik
+| lalu hilang, dan yang tertinggal hanyalah kolom kosong tanpa petunjuk
+| bahwa ada yang bisa dicoba lagi.
+*/
+const akunGagal = ref(false)
+
+/* Kata kunci terakhir, supaya muat ulang mengulangi pencarian yang sama. */
+const kataCariAkun = ref('')
+
+let nomorPermintaanAkun = 0
+let jedaCariAkun: ReturnType<typeof setTimeout> | null = null
+
+/** Menyusun ulang satu akun dari nomor dan nama yang tersimpan. */
+const akunDari = (nomor: unknown, nama: unknown): AkunAccurate | null => {
+  const id = String(nomor ?? '').trim()
+  const text = String(nama ?? '').trim()
+
+  if (!id && !text)
+    return null
+
+  return { id, text: text || id }
+}
+
+const muatAkun = async (kataKunci = ''): Promise<void> => {
+  const nomorPermintaan = ++nomorPermintaanAkun
+
+  kataCariAkun.value = kataKunci
+  akunLoading.value = true
+  akunGagal.value = false
+
+  try {
+    const { data } = await axios.get('/accurate/accounts', {
+      headers: { Accept: 'application/json' },
+      params: {
+        q: kataKunci || undefined,
+        page: 1,
+      },
+    })
+
+    if (nomorPermintaan !== nomorPermintaanAkun)
+      return
+
+    /*
+    | Kegagalan dari Accurate tidak selalu datang sebagai HTTP error. Server
+    | menjawab 200 dengan success:false -- misalnya ketika kuota per detik
+    | sedang penuh. Tanpa pemeriksaan ini, kolomnya hanya tampak kosong
+    | seolah memang tidak ada akun yang cocok.
+    */
+    if (data?.success === false)
+      throw new Error(t('journal_voucher.create.step3.accountLoadFailed'))
+
+    akunList.value = Array.isArray(data?.data) ? data.data : []
+  }
+  catch (error: unknown) {
+    if (nomorPermintaan !== nomorPermintaanAkun)
+      return
+
+    akunList.value = []
+    akunGagal.value = true
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: getApiErrorMessage(error, t('journal_voucher.create.step3.accountLoadFailed')),
+    })
+  }
+  finally {
+    if (nomorPermintaan === nomorPermintaanAkun)
+      akunLoading.value = false
+  }
+}
+
+/* Dipanggil tombol muat ulang: mengulangi pencarian yang terakhir dicoba. */
+const muatUlangAkun = (): void => {
+  muatAkun(kataCariAkun.value)
+}
+
+/*
+| Pencarian ditunda 400 ms. Accurate dibatasi jumlah permintaan per detik,
+| dan mengetik "petty cash" tanpa jeda ini berarti sebelas permintaan untuk
+| satu pencarian.
+*/
+const cariAkun = (kataKunci: string): void => {
+  if (jedaCariAkun)
+    clearTimeout(jedaCariAkun)
+
+  jedaCariAkun = setTimeout(() => muatAkun(kataKunci), 400)
+}
+
+/*
+| Akun yang sudah dipilih ikut dimasukkan ke daftar yang ditawarkan.
+|
+| Tanpa ini, pilihan yang sudah ada akan tampil kosong begitu daftarnya
+| berganti karena pencarian baru -- VAutocomplete hanya bisa menampilkan
+| nilai yang ada di :items.
+*/
+const pilihanAkun = computed<AkunAccurate[]>(() => {
+  const hasil = [...akunList.value]
+
+  for (const dipilih of [form.debitAccount, form.creditAccount]) {
+    if (dipilih && !hasil.some(satu => satu.id === dipilih.id))
+      hasil.unshift(dipilih)
+  }
+
+  return hasil
 })
 
 /*
@@ -381,30 +580,56 @@ const periodeDasar = computed<string>(() => {
   if (!dari || !sampai)
     return '-'
 
-  return `${tanggal(dari)} - ${tanggal(sampai)}`
+  /*
+   * Ditulis penuh di kotaknya sendiri yang selebar rincian, jadi tidak perlu
+   * diringkas supaya muat.
+   */
+  return `${tanggal(dari)} – ${tanggal(sampai)}`
 })
 
 /*
-| Ringkasan dokumen sumbernya, dirakit sebagai daftar label-nilai supaya
-| templatnya tidak mengulang blok yang sama sepuluh kali.
+| Status dokumen sumber dengan label terjemahan, bukan kode mentahnya.
+| Diperiksa dengan te() dulu: status yang belum diterjemahkan tampil apa
+| adanya, bukan sebagai kunci "journal_voucher.status.XXX".
 */
-const ringkasanSumber = computed<Array<{ label: string; nilai: string }>>(() => {
+const labelStatusSumber = (status: string | null | undefined): string => {
+  const kunci = String(status ?? '').trim()
+
+  if (kunci === '')
+    return '-'
+
+  return te(`journal_voucher.status.${kunci}`) ? t(`journal_voucher.status.${kunci}`) : kunci
+}
+
+/** "2026-12-17 14:09:31" menjadi "17/12/2026 14:09". */
+const waktuSingkat = (nilai: string | null | undefined): string => {
+  if (!nilai)
+    return '-'
+
+  const teks = String(nilai)
+  const jam = teks.slice(11, 16)
+
+  return jam ? `${tanggal(teks)} ${jam}` : tanggal(teks)
+}
+
+/*
+| Keterangan dokumen sumber di bawah kepalanya.
+|
+| Nomor, status, pemohon, cabang, tanggal dan nilai sudah tampil di kepala,
+| jadi tidak diulang di sini. Periode dasar punya kotak sendiri selebar
+| rincian di atas kisi ini (permintaan 17 Des 2026). Department sengaja tidak ditampilkan (permintaan
+| 17 Des 2026): yang menentukan akun cukup tahu cabangnya.
+*/
+const faktaSumber = computed<Array<{ ikon: string; label: string; nilai: string }>>(() => {
   const r = rincian.value
 
   if (!r)
     return []
 
   return [
-    { label: t('journal_voucher.source.number'), nilai: isiAtauStrip(r.number) },
-    { label: t('journal_voucher.source.date'), nilai: tanggal(r.date) },
-    { label: t('journal_voucher.source.branch'), nilai: isiAtauStrip(r.branch) },
-    { label: t('journal_voucher.source.department'), nilai: isiAtauStrip(r.department) },
-    { label: t('journal_voucher.source.requester'), nilai: isiAtauStrip(r.requester) },
-    { label: t('journal_voucher.source.basisPeriod'), nilai: periodeDasar.value },
-    { label: t('journal_voucher.source.ceilingAmount'), nilai: r.ceiling_amount === null ? '-' : rupiah(r.ceiling_amount) },
-    { label: t('journal_voucher.source.balanceBefore'), nilai: r.balance_before === null ? '-' : rupiah(r.balance_before) },
-    { label: t('journal_voucher.source.totalAmount'), nilai: rupiah(r.total_amount) },
-    { label: t('journal_voucher.source.approvedAt'), nilai: isiAtauStrip(r.approved_at) },
+    { ikon: 'tabler-wallet', label: t('journal_voucher.source.ceilingAmount'), nilai: r.ceiling_amount === null ? '-' : rupiah(r.ceiling_amount) },
+    { ikon: 'tabler-coins', label: t('journal_voucher.source.balanceBefore'), nilai: r.balance_before === null ? '-' : rupiah(r.balance_before) },
+    { ikon: 'tabler-circle-check', label: t('journal_voucher.source.approvedAt'), nilai: waktuSingkat(r.approved_at) },
   ]
 })
 
@@ -440,10 +665,16 @@ const muatOptions = async (): Promise<void> => {
 const isiFormDari = (v: Record<string, unknown>): void => {
   form.voucherNumber = String(v.voucher_number ?? '')
   form.date = String(v.date ?? '')
-  form.debitAccountNo = String(v.debit_account_no ?? '')
-  form.debitAccountName = String(v.debit_account_name ?? '')
-  form.creditAccountNo = String(v.credit_account_no ?? '')
-  form.creditAccountName = String(v.credit_account_name ?? '')
+
+  /*
+  | Akunnya disusun ulang dari nomor dan nama YANG TERSIMPAN, bukan dicari
+  | ulang ke Accurate. Dua alasan: yang tersimpan adalah apa yang benar saat
+  | voucher itu dibuat, dan satu permintaan ke Accurate untuk membuka layar
+  | ubah adalah permintaan yang tidak perlu.
+  */
+  form.debitAccount = akunDari(v.debit_account_no, v.debit_account_name)
+  form.creditAccount = akunDari(v.credit_account_no, v.credit_account_name)
+
   form.notes = String(v.notes ?? '')
 }
 
@@ -537,10 +768,11 @@ const muatanVoucher = (): Record<string, unknown> => ({
   date: form.date,
   document_type: jenisBawaan.value || undefined,
   source_public_id: dokumenDipilih.value?.public_id,
-  debit_account_no: form.debitAccountNo.trim() || null,
-  debit_account_name: form.debitAccountName.trim() || null,
-  credit_account_no: form.creditAccountNo.trim() || null,
-  credit_account_name: form.creditAccountName.trim() || null,
+  debit_account_no: form.debitAccount?.id ?? null,
+  debit_account_name: form.debitAccount?.text ?? null,
+  credit_account_no: form.creditAccount?.id ?? null,
+  credit_account_name: form.creditAccount?.text ?? null,
+
   notes: form.notes.trim() || null,
 })
 
@@ -602,6 +834,28 @@ const simpan = async (): Promise<void> => {
      * yang baru saja ditampilkan.
      */
     closeAlert()
+
+    /*
+     * BERHASIL SEBAGIAN: tersimpan di sini, belum sampai Accurate.
+     *
+     * Tetap dianggap berhasil dan tetap pindah halaman -- vouchernya memang
+     * sudah masuk basis data, dan menahan orang di formulir yang isinya
+     * sudah tersimpan membuatnya mengira belum tersimpan sama sekali.
+     * Menekan Simpan dari halaman ubahnya mengirim ulang.
+     *
+     * Diperiksa dari adanya warning, bukan hanya dari accurate_sent: selama
+     * ada kabar buruk yang perlu dibaca, ia tidak boleh tertutup toast hijau.
+     */
+    if (data?.warning || data?.accurate_sent === false) {
+      queueToast('warning', {
+        title: t('common.alert.warning'),
+        text: data?.warning || t('journal_voucher.create.voucher.accurateFailed'),
+      })
+
+      router.push(HALAMAN_DAFTAR)
+
+      return
+    }
 
     /*
      * Dititipkan, bukan ditampilkan -- halamannya langsung ditinggalkan, dan
@@ -704,6 +958,20 @@ onMounted(async () => {
     }
 
     await muatDokumen()
+
+    /*
+    | Bagan akun diambil SEKALI di awal, tidak menunggu tahap 3 terbuka.
+    |
+    | Permintaan ke Accurate kerap memakan satu-dua detik, dan menundanya
+    | sampai orangnya sampai di kolom akun berarti ia menunggu di depan
+    | kolom yang kosong. Diambil sekarang, daftarnya sudah siap saat
+    | kolomnya terlihat.
+    |
+    | TIDAK di-await: kegagalannya sudah punya tombol muat ulang sendiri di
+    | dalam kolomnya, dan menahan seluruh formulir karena Accurate sedang
+    | lambat akan menahan juga bagian yang tidak membutuhkannya.
+    */
+    muatAkun()
   }
   catch (error: unknown) {
     showErrorToast({
@@ -839,8 +1107,7 @@ onMounted(async () => {
                     readonly
                     density="comfortable"
                     prepend-inner-icon="tabler-file-text"
-                    :hint="t('journal_voucher.create.step1.typeSingle')"
-                    persistent-hint
+                    hide-details
                   />
                 </VCol>
               </VRow>
@@ -973,8 +1240,54 @@ onMounted(async () => {
                 {{ t('journal_voucher.create.step3.subtitle') }}
               </div>
 
+              <!--
+                Kerangka selagi rincian dokumen diambil. Ikut tampil saat
+                berganti dokumen, supaya rincian dokumen lama tidak terbaca
+                sebagai milik dokumen yang baru dipilih.
+              -->
+              <section
+                v-if="rincianLoading"
+                class="jv-sumber jv-muat mb-6"
+                role="status"
+                aria-live="polite"
+                aria-busy="true"
+              >
+                <div class="jv-sumber__kepala">
+                  <div class="jv-sumber__identitas">
+                    <div class="jv-muat__pesan">
+                      <VProgressCircular
+                        indeterminate
+                        size="16"
+                        width="2"
+                        color="primary"
+                      />
+                      {{ t('journal_voucher.create.step3.loadingDetail') }}
+                    </div>
+
+                    <div class="jv-muat__bilah jv-muat__bilah--nomor" />
+                    <div class="jv-muat__bilah jv-muat__bilah--meta" />
+                  </div>
+
+                  <div class="jv-muat__bilah jv-muat__bilah--nilai" />
+                </div>
+
+                <div class="jv-sumber__badan">
+                  <div class="jv-muat__bilah jv-muat__bilah--kotak" />
+
+                  <div class="jv-sumber__kisi">
+                    <div
+                      v-for="n in 3"
+                      :key="n"
+                      class="jv-muat__bilah jv-muat__bilah--kotak"
+                    />
+                  </div>
+
+                  <div class="jv-muat__bilah jv-muat__bilah--catatan" />
+                </div>
+              </section>
+
               <div
-                v-if="!rincian"
+                v-else-if="!rincian"
                 class="text-body-2 text-disabled"
               >
                 {{ t('journal_voucher.create.step3.waitingDocument') }}
@@ -982,84 +1295,211 @@ onMounted(async () => {
 
               <template v-else>
                 <!-- ---- Rincian dokumen sumber ---- -->
-                <VCard
-                  variant="outlined"
-                  class="mb-5"
-                >
-                  <VCardText class="pa-4">
-                    <div class="d-flex align-center justify-space-between flex-wrap gap-2 mb-4">
-                      <div class="text-subtitle-1 font-weight-medium">
+                <section class="jv-sumber mb-6">
+                  <!--
+                    Kepala: siapa, di mana, kapan, dan berapa -- yang dibaca
+                    pertama kali sebelum menentukan akun.
+                  -->
+                  <div class="jv-sumber__kepala">
+                    <div class="jv-sumber__identitas">
+                      <div class="jv-sumber__eyebrow">
                         {{ t('journal_voucher.create.step3.sourceTitle') }}
                       </div>
 
-                      <VChip
-                        size="small"
-                        label
-                        :color="documentStatusColor(rincian.status)"
-                      >
-                        {{ rincian.status }}
-                      </VChip>
+                      <div class="jv-sumber__nomor-baris">
+                        <span class="jv-sumber__nomor">{{ isiAtauStrip(rincian.number) }}</span>
+
+                        <VChip
+                          size="small"
+                          label
+                          variant="tonal"
+                          :color="documentStatusColor(rincian.status)"
+                        >
+                          {{ labelStatusSumber(rincian.status) }}
+                        </VChip>
+                      </div>
+
+                      <div class="jv-sumber__meta">
+                        <span>
+                          <VIcon
+                            icon="tabler-user"
+                            size="16"
+                          />
+                          {{ isiAtauStrip(rincian.requester) }}
+                        </span>
+
+                        <span>
+                          <VIcon
+                            icon="tabler-building"
+                            size="16"
+                          />
+                          {{ isiAtauStrip(rincian.branch) }}
+                        </span>
+
+                        <span>
+                          <VIcon
+                            icon="tabler-calendar"
+                            size="16"
+                          />
+                          {{ tanggal(rincian.date) }}
+                        </span>
+                      </div>
                     </div>
 
-                    <div class="jv-kisi">
-                      <div
-                        v-for="satu in ringkasanSumber"
-                        :key="satu.label"
-                        class="jv-kartu"
-                      >
-                        <div class="jv-kartu__label">
-                          {{ satu.label }}
+                    <div class="jv-sumber__nilai">
+                      <div class="jv-sumber__nilai-label">
+                        {{ t('journal_voucher.source.totalAmount') }}
+                      </div>
+
+                      <div class="jv-sumber__nilai-angka">
+                        {{ rupiah(rincian.total_amount) }}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="jv-sumber__badan">
+                    <div class="jv-sumber__medan">
+                      <VIcon
+                        icon="tabler-calendar-event"
+                        size="18"
+                      />
+
+                      <div class="jv-sumber__medan-isi">
+                        <div class="jv-sumber__label">
+                          {{ t('journal_voucher.source.basisPeriod') }}
                         </div>
 
-                        <div class="jv-kartu__nilai">
-                          {{ satu.nilai }}
+                        <div class="jv-sumber__isi">
+                          {{ periodeDasar }}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div class="jv-sumber__kisi">
+                      <div
+                        v-for="satu in faktaSumber"
+                        :key="satu.label"
+                        class="jv-sumber__medan"
+                      >
+                        <VIcon
+                          :icon="satu.ikon"
+                          size="18"
+                        />
+
+                        <div class="jv-sumber__medan-isi">
+                          <div class="jv-sumber__label">
+                            {{ satu.label }}
+                          </div>
+
+                          <div class="jv-sumber__isi">
+                            {{ satu.nilai }}
+                          </div>
                         </div>
                       </div>
                     </div>
 
                     <div
                       v-if="rincian.subject || rincian.notes"
-                      class="mt-4"
+                      class="jv-sumber__catatan"
                     >
-                      <div
-                        v-if="rincian.subject"
-                        class="text-body-2"
-                      >
-                        <span class="text-medium-emphasis">{{ t('journal_voucher.source.subject') }}:</span>
-                        {{ rincian.subject }}
+                      <div v-if="rincian.subject">
+                        <div class="jv-sumber__label">
+                          {{ t('journal_voucher.source.subject') }}
+                        </div>
+
+                        <div class="jv-sumber__catatan-teks">
+                          {{ rincian.subject }}
+                        </div>
                       </div>
 
                       <div
                         v-if="rincian.notes"
-                        class="text-body-2 mt-1"
+                        :class="{ 'mt-2': rincian.subject }"
                       >
-                        <span class="text-medium-emphasis">{{ t('journal_voucher.source.notes') }}:</span>
-                        {{ rincian.notes }}
+                        <div class="jv-sumber__label">
+                          {{ t('journal_voucher.source.notes') }}
+                        </div>
+
+                        <div class="jv-sumber__catatan-teks">
+                          {{ rincian.notes }}
+                        </div>
                       </div>
                     </div>
-                  </VCardText>
-                </VCard>
+
+                    <!--
+                      Bukti dari dokumen sumbernya.
+                      Tautan, bukan sekadar nama: yang menentukan akun perlu
+                      BISA membukanya, bukan cuma tahu berkasnya ada.
+                    -->
+                    <div class="jv-sumber__bagian">
+                      <div class="d-flex align-center gap-2 mb-2">
+                        <VIcon
+                          icon="tabler-paperclip"
+                          size="18"
+                          class="text-medium-emphasis"
+                        />
+
+                        <span class="jv-sumber__judul">
+                          {{ t('journal_voucher.create.step3.attachments') }}
+                        </span>
+
+                        <VChip
+                          v-if="(rincian.attachments || []).length"
+                          size="x-small"
+                          label
+                        >
+                          {{ (rincian.attachments || []).length }}
+                        </VChip>
+                      </div>
+
+                      <div
+                        v-if="!(rincian.attachments || []).length"
+                        class="text-body-2 text-medium-emphasis"
+                      >
+                        {{ t('journal_voucher.create.step3.attachmentsEmpty') }}
+                      </div>
+
+                      <div
+                        v-else
+                        class="jv-lampiran"
+                      >
+                        <a
+                          v-for="berkas in rincian.attachments"
+                          :key="berkas.id"
+                          class="jv-lampiran__baris"
+                          :href="berkas.url || '#'"
+                          target="_blank"
+                          rel="noopener noreferrer"
+                        >
+                          <VIcon
+                            :icon="ikonBerkas(berkas.name)"
+                            size="18"
+                          />
+
+                          <span class="jv-lampiran__nama">{{ berkas.name }}</span>
+
+                          <span
+                            v-if="berkas.size !== null"
+                            class="jv-lampiran__ukuran"
+                          >
+                            {{ ukuranBerkas(berkas.size) }}
+                          </span>
+
+                          <VIcon
+                            icon="tabler-external-link"
+                            size="15"
+                          />
+                        </a>
+                      </div>
+                    </div>
+                  </div>
+                </section>
 
                 <VForm ref="formRef">
                   <!-- ---- Akun jurnal ---- -->
                   <div class="text-subtitle-1 font-weight-medium mb-1">
                     {{ t('journal_voucher.create.step3.journalTitle') }}
                   </div>
-
-                  <!--
-                    Keterangan ini TIDAK boleh dihapus selama kolomnya masih
-                    ketikan bebas. Yang mengisinya perlu tahu bahwa tidak ada
-                    daftar yang memeriksa nomor akunnya -- salah ketik di sini
-                    tidak akan ditolak siapa pun.
-                  -->
-                  <VAlert
-                    type="info"
-                    variant="tonal"
-                    density="compact"
-                    class="mb-4"
-                  >
-                    {{ t('journal_voucher.create.step3.accountsPending') }}
-                  </VAlert>
 
                   <VRow>
                     <VCol
@@ -1075,22 +1515,84 @@ onMounted(async () => {
                         {{ t('journal_voucher.create.step3.debit') }}
                       </div>
 
-                      <VTextField
-                        v-model="form.debitAccountNo"
-                        :label="t('journal_voucher.create.step3.debitAccountNo')"
+                      <VAutocomplete
+                        v-model="form.debitAccount"
+                        :items="pilihanAkun"
+                        :loading="akunLoading"
+                        no-filter
+                        item-title="text"
+                        item-value="id"
+                        return-object
+                        clearable
                         density="comfortable"
-                        prepend-inner-icon="tabler-hash"
-                        class="mb-3"
-                        hide-details
-                      />
+                        :label="labelWajib('journal_voucher.create.step3.debitAccount')"
+                        :rules="[wajibIsi]"
+                        :menu-props="{ maxHeight: 300, attach: 'body', location: 'bottom', offset: 4 }"
+                        @update:search="cariAkun"
+                      >
+                        <!--
+                          Muncul hanya ketika pengambilan terakhir gagal.
+                          Ditaruh di dalam kolomnya, bukan di luar, supaya
+                          tombolnya berada tepat di tempat masalahnya
+                          terlihat.
+                        -->
+                        <template #append-inner>
+                          <VBtn
+                            v-if="akunGagal"
+                            icon
+                            size="x-small"
+                            variant="text"
+                            color="error"
+                            :loading="akunLoading"
+                            :title="t('journal_voucher.create.step3.accountReload')"
+                            @click.stop="muatUlangAkun"
+                          >
+                            <VIcon icon="tabler-refresh" />
+                          </VBtn>
+                        </template>
 
-                      <VTextField
-                        v-model="form.debitAccountName"
-                        :label="t('journal_voucher.create.step3.debitAccountName')"
-                        density="comfortable"
-                        prepend-inner-icon="tabler-book"
-                        hide-details
-                      />
+                        <template #prepend-item>
+                          <div
+                            v-if="akunLoading"
+                            class="pa-2"
+                          >
+                            <VProgressLinear
+                              indeterminate
+                              color="primary"
+                            />
+
+                            <div class="text-caption mt-1 text-center">
+                              {{ t('journal_voucher.create.step3.accountLoading') }}
+                            </div>
+                          </div>
+                        </template>
+
+                        <template #no-data>
+                          <div class="pa-3 text-center text-body-2">
+                            <span v-if="akunLoading">
+                              {{ t('journal_voucher.create.step3.accountLoading') }}
+                            </span>
+
+                            <span v-else>
+                              {{ t('journal_voucher.create.step3.accountEmpty') }}
+                            </span>
+                          </div>
+                        </template>
+
+                        <!--
+                          Nomor akunnya ikut ditampilkan di bawah namanya.
+                          Nama akun di Accurate banyak yang mirip -- beberapa
+                          "Petty Cash" hanya dibedakan kotanya -- dan nomor
+                          akun itulah yang benar-benar membedakan.
+                        -->
+                        <template #item="{ props: itemProps, item }">
+                          <VListItem v-bind="itemProps">
+                            <template #subtitle>
+                              {{ item.raw?.id ?? '-' }}
+                            </template>
+                          </VListItem>
+                        </template>
+                      </VAutocomplete>
                     </VCol>
 
                     <VCol
@@ -1106,22 +1608,84 @@ onMounted(async () => {
                         {{ t('journal_voucher.create.step3.credit') }}
                       </div>
 
-                      <VTextField
-                        v-model="form.creditAccountNo"
-                        :label="t('journal_voucher.create.step3.creditAccountNo')"
+                      <VAutocomplete
+                        v-model="form.creditAccount"
+                        :items="pilihanAkun"
+                        :loading="akunLoading"
+                        no-filter
+                        item-title="text"
+                        item-value="id"
+                        return-object
+                        clearable
                         density="comfortable"
-                        prepend-inner-icon="tabler-hash"
-                        class="mb-3"
-                        hide-details
-                      />
+                        :label="labelWajib('journal_voucher.create.step3.creditAccount')"
+                        :rules="[wajibIsi]"
+                        :menu-props="{ maxHeight: 300, attach: 'body', location: 'bottom', offset: 4 }"
+                        @update:search="cariAkun"
+                      >
+                        <!--
+                          Muncul hanya ketika pengambilan terakhir gagal.
+                          Ditaruh di dalam kolomnya, bukan di luar, supaya
+                          tombolnya berada tepat di tempat masalahnya
+                          terlihat.
+                        -->
+                        <template #append-inner>
+                          <VBtn
+                            v-if="akunGagal"
+                            icon
+                            size="x-small"
+                            variant="text"
+                            color="error"
+                            :loading="akunLoading"
+                            :title="t('journal_voucher.create.step3.accountReload')"
+                            @click.stop="muatUlangAkun"
+                          >
+                            <VIcon icon="tabler-refresh" />
+                          </VBtn>
+                        </template>
 
-                      <VTextField
-                        v-model="form.creditAccountName"
-                        :label="t('journal_voucher.create.step3.creditAccountName')"
-                        density="comfortable"
-                        prepend-inner-icon="tabler-book"
-                        hide-details
-                      />
+                        <template #prepend-item>
+                          <div
+                            v-if="akunLoading"
+                            class="pa-2"
+                          >
+                            <VProgressLinear
+                              indeterminate
+                              color="primary"
+                            />
+
+                            <div class="text-caption mt-1 text-center">
+                              {{ t('journal_voucher.create.step3.accountLoading') }}
+                            </div>
+                          </div>
+                        </template>
+
+                        <template #no-data>
+                          <div class="pa-3 text-center text-body-2">
+                            <span v-if="akunLoading">
+                              {{ t('journal_voucher.create.step3.accountLoading') }}
+                            </span>
+
+                            <span v-else>
+                              {{ t('journal_voucher.create.step3.accountEmpty') }}
+                            </span>
+                          </div>
+                        </template>
+
+                        <!--
+                          Nomor akunnya ikut ditampilkan di bawah namanya.
+                          Nama akun di Accurate banyak yang mirip -- beberapa
+                          "Petty Cash" hanya dibedakan kotanya -- dan nomor
+                          akun itulah yang benar-benar membedakan.
+                        -->
+                        <template #item="{ props: itemProps, item }">
+                          <VListItem v-bind="itemProps">
+                            <template #subtitle>
+                              {{ item.raw?.id ?? '-' }}
+                            </template>
+                          </VListItem>
+                        </template>
+                      </VAutocomplete>
                     </VCol>
                   </VRow>
 
@@ -1143,8 +1707,6 @@ onMounted(async () => {
                         :rules="[wajibIsi]"
                         density="comfortable"
                         prepend-inner-icon="tabler-hash"
-                        :hint="t('journal_voucher.create.voucher.numberHint')"
-                        persistent-hint
                       />
                     </VCol>
 
@@ -1176,12 +1738,14 @@ onMounted(async () => {
                         :label="t('journal_voucher.create.step3.amount')"
                         readonly
                         density="comfortable"
-                        prepend-inner-icon="tabler-coin"
-                        :hint="t('journal_voucher.create.step3.amountHint')"
-                        persistent-hint
                       />
                     </VCol>
 
+                    <!--
+                      Nama cabang untuk Accurate TIDAK ditanyakan di sini.
+                      Server mengisinya dari cabang dokumennya sendiri --
+                      lihat JournalVoucherController::isianVoucher().
+                    -->
                     <VCol cols="12">
                       <VTextarea
                         v-model="form.notes"
@@ -1242,31 +1806,274 @@ onMounted(async () => {
 }
 
 /*
-| auto-fit, bukan jumlah kolom tetap: isinya sepuluh keterangan yang
-| panjangnya jauh berbeda, dan jumlah kolom yang dipatok membuat kartu
-| terpendek menyisakan ruang kosong selebar kartu terpanjang.
+| Rincian dokumen sumber. Polanya sama dengan dialog detail Jurnal Umum:
+| kepala berisi identitas dan nilai, lalu kotak keterangan bergaris tipis
+| tanpa latar berwarna -- warna hanya untuk status.
 */
-.jv-kisi {
-  display: grid;
-  gap: 0.75rem;
-  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
-}
-
-.jv-kartu {
-  padding: 0.625rem 0.75rem;
+.jv-sumber {
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
   border-radius: 6px;
 }
 
-.jv-kartu__label {
-  margin-block-end: 0.125rem;
-  color: rgba(var(--v-theme-on-surface), 0.6);
+.jv-sumber__kepala {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  border-block-end: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  gap: 1rem;
+  padding-block: 1rem;
+  padding-inline: 1.25rem;
+}
+
+.jv-sumber__identitas {
+  flex: 1 1 18rem;
+  min-inline-size: 0;
+}
+
+.jv-sumber__eyebrow,
+.jv-sumber__label,
+.jv-sumber__nilai-label {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   font-size: 0.75rem;
 }
 
-.jv-kartu__nilai {
+.jv-sumber__eyebrow {
+  margin-block-end: 0.25rem;
+}
+
+.jv-sumber__nomor-baris {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+}
+
+.jv-sumber__nomor {
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-size: 1.125rem;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.jv-sumber__meta {
+  display: flex;
+  flex-wrap: wrap;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
   font-size: 0.875rem;
+  gap: 0.25rem 1.25rem;
+  margin-block-start: 0.5rem;
+}
+
+.jv-sumber__meta span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.jv-sumber__nilai {
+  flex: 0 0 auto;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  padding-block: 0.5rem;
+  padding-inline: 1rem;
+  text-align: end;
+}
+
+.jv-sumber__nilai-angka {
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-size: 1.25rem;
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.jv-sumber__badan {
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  padding-block: 1rem 1.25rem;
+  padding-inline: 1.25rem;
+}
+
+.jv-sumber__kisi {
+  display: grid;
+  gap: 0.75rem;
+  grid-template-columns: repeat(auto-fit, minmax(11.5rem, 1fr));
+}
+
+.jv-sumber__medan {
+  display: flex;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  gap: 0.625rem;
+  padding-block: 0.625rem;
+  padding-inline: 0.75rem;
+}
+
+.jv-sumber__medan .v-icon {
+  flex: 0 0 auto;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  margin-block-start: 0.125rem;
+}
+
+.jv-sumber__medan-isi {
+  min-inline-size: 0;
+}
+
+.jv-sumber__isi {
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
   font-weight: 500;
   overflow-wrap: anywhere;
+}
+
+.jv-sumber__catatan {
+  border-radius: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  padding-block: 0.625rem;
+  padding-inline: 0.875rem;
+}
+
+.jv-sumber__catatan-teks {
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+
+.jv-sumber__judul {
+  font-size: 0.875rem;
+  font-weight: 500;
+}
+
+.jv-lampiran {
+  display: grid;
+  gap: 0.5rem;
+  grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr));
+}
+
+.jv-lampiran__baris {
+  display: flex;
+  align-items: center;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  color: inherit;
+  gap: 0.5rem;
+  padding-block: 0.5rem;
+  padding-inline: 0.75rem;
+  text-decoration: none;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.jv-lampiran__baris:hover,
+.jv-lampiran__baris:focus-visible {
+  border-color: rgba(var(--v-theme-primary), 0.5);
+  background: rgba(var(--v-theme-primary), 0.04);
+}
+
+.jv-lampiran__nama {
+  flex: 1 1 auto;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.jv-lampiran__ukuran {
+  flex: 0 0 auto;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.75rem;
+  white-space: nowrap;
+}
+
+@media (max-width: 599.98px) {
+  .jv-sumber__kepala,
+  .jv-sumber__badan {
+    padding-inline: 1rem;
+  }
+
+  .jv-sumber__nilai {
+    flex: 1 1 100%;
+    text-align: start;
+  }
+
+  .jv-sumber__kisi {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Tiga kotak dalam dua kolom: yang terakhir mengisi baris sendiri. */
+  .jv-sumber__kisi > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 379.98px) {
+  .jv-sumber__kisi {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+/* Kerangka pemuatan rincian dokumen */
+.jv-muat__pesan {
+  display: flex;
+  align-items: center;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.8125rem;
+  gap: 0.5rem;
+  margin-block-end: 0.75rem;
+}
+
+.jv-muat__bilah {
+  border-radius: 6px;
+  animation: jv-denyut 1.2s ease-in-out infinite;
+  background: rgba(var(--v-theme-on-surface), 0.08);
+}
+
+.jv-muat__bilah--nomor {
+  block-size: 1.375rem;
+  inline-size: min(16rem, 70%);
+}
+
+.jv-muat__bilah--meta {
+  block-size: 0.875rem;
+  inline-size: min(22rem, 90%);
+  margin-block-start: 0.75rem;
+}
+
+.jv-muat__bilah--nilai {
+  flex: 0 0 auto;
+  block-size: 3.75rem;
+  inline-size: 11rem;
+}
+
+.jv-muat__bilah--kotak {
+  block-size: 3.75rem;
+}
+
+.jv-muat__bilah--catatan {
+  block-size: 3rem;
+}
+
+@keyframes jv-denyut {
+  0%,
+  100% {
+    opacity: 1;
+  }
+
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .jv-muat__bilah {
+    animation: none;
+  }
+}
+
+@media (max-width: 599.98px) {
+  .jv-muat__bilah--nilai {
+    flex: 1 1 100%;
+  }
 }
 </style>

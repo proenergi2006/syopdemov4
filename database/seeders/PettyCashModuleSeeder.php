@@ -172,7 +172,8 @@ class PettyCashModuleSeeder extends Seeder
                 'Mengajukan Petty Cash. Scope menentukan claim siapa yang bisa dibundel: OWN_DATA hanya '
                 . 'claim sendiri; OWN_DEPARTMENT menambah claim department yang bisa diakses; OWN_CABANG '
                 . 'atau ALL seluruh claim di cabangnya, yaitu pola ADH cabang dan Finance HO. Claim milik '
-                . 'role level 1 tidak pernah bisa diwakilkan -- mereka wajib mengajukan sendiri.', true],
+                . 'role level 1 dan 2 -- staf sampai supervisor -- tidak pernah bisa diwakilkan; mereka '
+                . 'wajib mengajukan sendiri.', true],
 
             /*
             | PERMISSION PENENTU PEMEGANG KAS KECIL.
@@ -202,6 +203,24 @@ class PettyCashModuleSeeder extends Seeder
             ['petty_cash', 'view_balance', 'Lihat Saldo Kas Kecil',
                 'Melihat plafon dan saldo kas kecil cabang pada panel daftar Petty Cash, pada detail '
                 . 'dokumennya, dan pada pesan penolakan saldo tidak cukup.', false],
+
+            /*
+            | Export buku mutasi dari PANEL SALDO, bukan dari layar master.
+            |
+            | Sengaja BUKAN master_petty_cash_ceiling.export. Panel saldo ada
+            | justru karena ADH cabang tidak memegang izin master mana pun --
+            | itulah sebab endpoint my-ceilings berdiri terpisah. Menuntut
+            | izin master di sini akan mengembalikan persoalan yang sama:
+            | orang yang memegang uangnya tidak bisa membawa keluar buku
+            | miliknya sendiri.
+            |
+            | Dipasangkan dengan view_balance: yang satu melihat di layar,
+            | yang satu membawanya keluar sebagai berkas. Dua akibat yang
+            | berbeda, jadi dua izin.
+            */
+            ['petty_cash', 'export_balance', 'Export Buku Mutasi Kas Kecil',
+                'Mengunduh buku mutasi kas kecil cabang sebagai berkas Excel dari panel saldo. '
+                . 'Butuh izin Lihat Saldo Kas Kecil juga.', false],
 
             ['petty_cash', 'update', 'Update Petty Cash',
                 'Mengubah Petty Cash yang masih berstatus draft.', true],
@@ -278,6 +297,21 @@ class PettyCashModuleSeeder extends Seeder
             */
             ['master_petty_cash_ceiling', 'adjust', 'Adjust Saldo Petty Cash',
                 'Menyesuaikan saldo kas kecil secara manual, misalnya karena selisih hasil hitung fisik. Wajib beralasan dan tercatat di buku mutasi.', false],
+
+            /*
+            | Export buku mutasi sebuah plafon ke Excel.
+            |
+            | DIPISAH dari view, dan itu bukan kerepotan tanpa guna. Melihat
+            | buku mutasi di layar dan membawanya keluar sebagai berkas adalah
+            | dua hal yang berbeda akibatnya: yang pertama berhenti di layar,
+            | yang kedua jadi salinan saldo kas yang bisa diteruskan ke mana
+            | saja. Mengikuti kelima modul yang sudah punya export sendiri.
+            |
+            | Tanpa scope, sama dengan izin modul ini yang lain: siapa yang
+            | boleh melihat plafon cabang mana sudah ditentukan view-nya.
+            */
+            ['master_petty_cash_ceiling', 'export', 'Export Buku Mutasi Kas Kecil',
+                'Mengunduh buku mutasi kas kecil sebuah cabang sebagai berkas Excel. Butuh izin view juga.', false],
         ];
 
         foreach ($permissions as [$module, $action, $name, $description, $requiresScope]) {

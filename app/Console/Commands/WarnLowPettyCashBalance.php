@@ -56,7 +56,7 @@ class WarnLowPettyCashBalance extends Command
 
         $sedangTopup = PettyCashTopup::query()
             ->whereIn('petty_cash_ceiling_id', $plafon->pluck('id')->all())
-            ->whereIn('status', PettyCashTopup::statusBerjalan())
+            ->berjalan()
             ->pluck('petty_cash_ceiling_id')
             ->map(fn ($id): int => (int) $id)
             ->all();

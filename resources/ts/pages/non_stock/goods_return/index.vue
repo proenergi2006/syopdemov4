@@ -27,6 +27,7 @@ import { useRefreshStamp } from '@core/composable/useRefreshStamp'
 import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 
 import { usePermissionStore } from '@/stores/permission'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 
 interface AxiosErrorShape {
   response?: {
@@ -1359,57 +1360,33 @@ onMounted(async () => {
 
       <VDivider />
 
-      <VTable class="text-no-wrap">
+      <!--
+        Empat kolom berlebar tetap dengan tinggi baris seragam -- lihat
+        resources/styles/_daftar-tabel.scss. Tanggal menumpang di bawah nomor
+        Return, vendor di bawah nomor GR. Tidak ada kolom Aksi: tindakannya
+        menempel pada nomor Return.
+      -->
+      <VTable class="dt-tabel">
+        <colgroup>
+          <col style="inline-size: 3.5rem;">
+          <col style="inline-size: 32%;">
+          <col style="inline-size: 38%;">
+          <col>
+        </colgroup>
+
         <thead>
           <tr>
-            <th
-              scope="col"
-              class="text-center"
-            >
+            <th scope="col">
               {{ t('goodsReturn.list.table.no') }}
             </th>
-
-            <th
-              scope="col"
-              class="text-start return-number-header"
-            >
+            <th scope="col">
               {{ t('goodsReturn.list.table.nomorReturn') }}
             </th>
-
-            <th
-              scope="col"
-              class="text-center"
-            >
-              {{ t('goodsReturn.list.table.tanggal') }}
-            </th>
-
-            <th
-              scope="col"
-              class="text-center"
-            >
+            <th scope="col">
               {{ t('goodsReturn.list.table.nomorGr') }}
             </th>
-
-            <th
-              scope="col"
-              class="text-center"
-            >
-              {{ t('goodsReturn.list.table.vendor') }}
-            </th>
-
-            <th
-              scope="col"
-              class="text-center"
-            >
+            <th scope="col">
               {{ t('goodsReturn.list.table.status') }}
-            </th>
-
-            <th
-              scope="col"
-              class="text-center"
-              style="width: 5rem;"
-            >
-              {{ t('goodsReturn.list.table.actions') }}
             </th>
           </tr>
         </thead>
@@ -1419,7 +1396,7 @@ onMounted(async () => {
             v-for="(row, index) in rows"
             :key="row.id"
           >
-            <td class="text-medium-emphasis text-center">
+            <td class="dt-no text-medium-emphasis">
               {{
                 (
                   (currentPage - 1)
@@ -1428,171 +1405,168 @@ onMounted(async () => {
               }}
             </td>
 
-            <td class="return-number-cell">
-              <div class="d-flex flex-column align-start">
-                <VMenu>
-                  <template #activator="{ props }">
-                    <div
-                      v-bind="props"
-                      class="return-number-action"
-                      role="button"
-                      tabindex="0"
-                    >
-                      <span class="font-weight-medium return-number-text">
-                        {{ row.nomor_return || '-' }}
-                      </span>
+            <!--
+              Semua tindakan menempel pada nomor Return. Kolom Aksi di ujung
+              kanan dibuang (16 Des 2026): isinya menu yang persis sama.
 
+              Keterangan di bawah nomor: tanggal, dan jumlah GR pengganti
+              bila ada -- dulu chip di baris ketiga.
+            -->
+            <td class="dt-nomor">
+              <VMenu>
+                <template #activator="{ props }">
+                  <button
+                    v-bind="props"
+                    type="button"
+                    class="dt-nomor-aksi"
+                  >
+                    <TruncatedText :text="row.nomor_return || '-'" />
+
+                    <VIcon
+                      icon="tabler-chevron-down"
+                      size="16"
+                    />
+                  </button>
+                </template>
+
+                <VList>
+                  <VListItem
+                    href="javascript:void(0)"
+                    @click="openDetail(row.public_id)"
+                  >
+                    <template #prepend>
                       <VIcon
-                        icon="tabler-chevron-down"
-                        size="16"
-                        class="ms-1"
+                        icon="tabler-eye"
+                        :size="20"
+                        class="me-3"
                       />
-                    </div>
-                  </template>
+                    </template>
 
-                  <VList>
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openDetail(row.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-eye"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                    <VListItemTitle>
+                      Lihat Detail
+                    </VListItemTitle>
+                  </VListItem>
 
-                      <VListItemTitle>
-                        Lihat Detail
-                      </VListItemTitle>
-                    </VListItem>
+                  <VListItem
+                    v-if="
+                      String(row.status || '')
+                        .toUpperCase() === 'DRAFT'
+                      && canUpdate
+                      && row.can_update
+                    "
+                    href="javascript:void(0)"
+                    @click="goToEdit(row.public_id)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="mdi-pencil-outline"
+                        :size="20"
+                        class="me-3"
+                      />
+                    </template>
 
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canUpdate
-                        && row.can_update
-                      "
-                      href="javascript:void(0)"
-                      @click="goToEdit(row.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-pencil-outline"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                    <VListItemTitle>
+                      Edit
+                    </VListItemTitle>
+                  </VListItem>
 
-                      <VListItemTitle>
-                        Edit
-                      </VListItemTitle>
-                    </VListItem>
+                  <VListItem
+                    v-if="
+                      String(row.status || '')
+                        .toUpperCase() === 'DRAFT'
+                      && canDelete
+                      && row.can_delete
+                    "
+                    href="javascript:void(0)"
+                    @click="openDelete(row)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-trash"
+                        :size="20"
+                        class="me-3 text-error"
+                      />
+                    </template>
 
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canDelete
-                        && row.can_delete
-                      "
-                      href="javascript:void(0)"
-                      @click="openDelete(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-trash"
-                          :size="20"
-                          class="me-3 text-error"
-                        />
-                      </template>
+                    <VListItemTitle class="text-error">
+                      Hapus
+                    </VListItemTitle>
+                  </VListItem>
 
-                      <VListItemTitle class="text-error">
-                        Hapus
-                      </VListItemTitle>
-                    </VListItem>
+                  <VListItem
+                    v-if="
+                      String(row.status || '')
+                        .toUpperCase() === 'DRAFT'
+                      && canPost
+                      && row.can_post
+                    "
+                    href="javascript:void(0)"
+                    @click="postGoodsReturn(row)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-circle-check"
+                        :size="20"
+                        color="success"
+                        class="me-3"
+                      />
+                    </template>
 
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canPost
-                        && row.can_post
-                      "
-                      href="javascript:void(0)"
-                      @click="postGoodsReturn(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-check"
-                          :size="20"
-                          color="success"
-                          class="me-3"
-                        />
-                      </template>
+                    <VListItemTitle class="text-success">
+                      Post Return
+                    </VListItemTitle>
+                  </VListItem>
 
-                      <VListItemTitle class="text-success">
-                        Post Return
-                      </VListItemTitle>
-                    </VListItem>
+                  <VListItem
+                    v-if="
+                      String(row.status || '')
+                        .toUpperCase() === 'POSTED'
+                      && canCancel
+                      && row.can_cancel
+                    "
+                    href="javascript:void(0)"
+                    @click="openCancelDialog(row)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-circle-x"
+                        :size="20"
+                        color="error"
+                        class="me-3"
+                      />
+                    </template>
 
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'POSTED'
-                        && canCancel
-                        && row.can_cancel
-                      "
-                      href="javascript:void(0)"
-                      @click="openCancelDialog(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-x"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
+                    <VListItemTitle class="text-error">
+                      Batalkan Return
+                    </VListItemTitle>
+                  </VListItem>
+                </VList>
+              </VMenu>
 
-                      <VListItemTitle class="text-error">
-                        Batalkan Return
-                      </VListItemTitle>
-                    </VListItem>
-                  </VList>
-                </VMenu>
-
-                <VChip
-                  v-if="row.has_replacement_gr"
-                  size="x-small"
-                  color="info"
-                  variant="tonal"
-                  class="mt-1 ms-1"
-                >
-                  {{
-                    row.active_replacement_gr_count
-                    || 0
-                  }}
-                  Replacement
-                </VChip>
-              </div>
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="row.has_replacement_gr
+                  ? `${formatDate(row.tanggal_return)} · ${row.active_replacement_gr_count || 0} Replacement`
+                  : formatDate(row.tanggal_return)"
+              />
             </td>
 
-            <td class="text-medium-emphasis text-center">
-              {{ formatDate(row.tanggal_return) }}
+            <!-- Nomor GR, dengan vendornya sebagai keterangan. -->
+            <td class="dt-lebar">
+              <TruncatedText
+                tag="div"
+                :text="row.nomor_gr || '-'"
+              />
+
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="row.vendor || '-'"
+              />
             </td>
 
-            <td class="text-medium-emphasis text-center">
-              {{ row.nomor_gr || '-' }}
-            </td>
-
-            <td class="text-medium-emphasis text-center">
-              {{ row.vendor || '-' }}
-            </td>
-
-            <td class="text-center">
+            <td class="dt-status">
               <VChip
                 :color="getStatusColor(row.status)"
                 size="small"
@@ -1601,145 +1575,13 @@ onMounted(async () => {
                 {{ toTitleCase(row.status) }}
               </VChip>
             </td>
-
-            <td
-              class="text-center"
-              style="width: 5rem;"
-            >
-              <VBtn
-                size="x-small"
-                color="default"
-                variant="plain"
-                icon
-              >
-                <VIcon
-                  size="24"
-                  icon="mdi-dots-vertical"
-                />
-
-                <VMenu activator="parent">
-                  <VList>
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openDetail(row.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-eye"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        Lihat Detail
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canUpdate
-                        && row.can_update
-                      "
-                      href="javascript:void(0)"
-                      @click="goToEdit(row.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-pencil-outline"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        Edit
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canDelete
-                        && row.can_delete
-                      "
-                      href="javascript:void(0)"
-                      @click="openDelete(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-trash"
-                          :size="20"
-                          class="me-3 text-error"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-error">
-                        Hapus
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'DRAFT'
-                        && canPost
-                        && row.can_post
-                      "
-                      href="javascript:void(0)"
-                      @click="postGoodsReturn(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-check"
-                          :size="20"
-                          color="success"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-success">
-                        Post Return
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(row.status || '')
-                          .toUpperCase() === 'POSTED'
-                        && canCancel
-                        && row.can_cancel
-                      "
-                      href="javascript:void(0)"
-                      @click="openCancelDialog(row)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-x"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-error">
-                        Batalkan Return
-                      </VListItemTitle>
-                    </VListItem>
-                  </VList>
-                </VMenu>
-              </VBtn>
-            </td>
           </tr>
         </tbody>
 
         <tfoot v-show="!rows.length && !loading">
           <tr>
             <td
-              colspan="7"
+              colspan="4"
               class="text-center"
             >
               No data available
@@ -1790,6 +1632,7 @@ onMounted(async () => {
     -->
     <VDialog
       v-model="detailDialog"
+      :fullscreen="$vuetify.display.xs"
       max-width="1100"
       persistent
       scrollable
@@ -1800,10 +1643,10 @@ onMounted(async () => {
       >
         <VCardText class="pa-0">
           <!-- Header -->
-          <div class="pa-6 bg-primary text-white">
+          <div class="pa-6 rincian-kepala">
             <div class="d-flex flex-wrap align-start justify-space-between gap-4">
               <div>
-                <div class="text-caption text-uppercase mb-1 opacity-80">
+                <div class="text-caption text-uppercase mb-1 text-medium-emphasis">
                   Goods Return Detail
                 </div>
 
@@ -1813,7 +1656,7 @@ onMounted(async () => {
 
                 <VChip
                   :color="getStatusColor(selectedReturn.status)"
-                  variant="flat"
+                  variant="tonal"
                   size="small"
                 >
                   {{ toTitleCase(selectedReturn.status) || '-' }}
@@ -1823,7 +1666,7 @@ onMounted(async () => {
               <VBtn
                 icon
                 variant="text"
-                color="white"
+                color="default"
                 @click="closeDetail"
               >
                 <VIcon icon="tabler-x" />
@@ -1839,8 +1682,7 @@ onMounted(async () => {
                 md="4"
               >
                 <VCard
-                  variant="tonal"
-                  color="primary"
+                  variant="outlined"
                   class="h-100"
                 >
                   <VCardText>
@@ -1864,8 +1706,7 @@ onMounted(async () => {
                 md="4"
               >
                 <VCard
-                  variant="tonal"
-                  color="success"
+                  variant="outlined"
                   class="h-100"
                 >
                   <VCardText>
@@ -1889,8 +1730,7 @@ onMounted(async () => {
                 md="4"
               >
                 <VCard
-                  variant="tonal"
-                  color="info"
+                  variant="outlined"
                   class="h-100"
                 >
                   <VCardText>
@@ -2024,30 +1864,21 @@ onMounted(async () => {
 
             <VTable
               v-else
-              class="text-no-wrap rounded border"
+              class="rt-tabel"
             >
+              <colgroup>
+                <col style="inline-size: 3.5rem;">
+                <col>
+                <col style="inline-size: 5rem;">
+              </colgroup>
+
               <thead>
                 <tr>
-                  <th width="60">
+                  <th class="rt-no">
                     No
                   </th>
-
-                  <th>
-                    Nama File
-                  </th>
-
-                  <th width="160">
-                    Ukuran
-                  </th>
-
-                  <th width="180">
-                    Tipe
-                  </th>
-
-                  <th
-                    width="120"
-                    class="text-center"
-                  >
+                  <th>File</th>
+                  <th class="text-center">
                     Aksi
                   </th>
                 </tr>
@@ -2058,43 +1889,35 @@ onMounted(async () => {
                   v-for="(attachment, index) in selectedReturn.attachments"
                   :key="attachment.id || index"
                 >
-                  <td>
+                  <td class="rt-no">
                     {{ Number(index) + 1 }}
                   </td>
 
-                  <td>
-                    <div class="d-flex align-center">
+                  <!-- Ukuran dan tipe file cukup sebagai keterangan kecil di bawah namanya. -->
+                  <td class="rt-judul">
+                    <div class="d-flex align-start gap-2">
                       <VIcon
                         icon="tabler-file"
                         size="18"
-                        class="me-2"
+                        class="mt-1 flex-shrink-0"
                       />
 
-                      <div>
+                      <div class="min-w-0">
                         <div class="font-weight-medium">
-                          {{
-                            attachment.file_original_name
-                            || attachment.file_name
-                            || '-'
-                          }}
+                          {{ attachment.file_original_name || attachment.file_name || '-' }}
                         </div>
 
                         <div class="text-caption text-medium-emphasis">
-                          {{ attachment.file_name || '-' }}
+                          {{ formatFileSize(attachment.file_size) }} · {{ attachment.file_mime_type || '-' }}
                         </div>
                       </div>
                     </div>
                   </td>
 
-                  <td>
-                    {{ formatFileSize(attachment.file_size) }}
-                  </td>
-
-                  <td>
-                    {{ attachment.file_mime_type || '-' }}
-                  </td>
-
-                  <td class="text-center">
+                  <td
+                    class="rt-aksi"
+                    data-label="Aksi"
+                  >
                     <VBtn
                       v-if="attachment.file_url"
                       icon
@@ -2103,6 +1926,8 @@ onMounted(async () => {
                       color="primary"
                       :href="attachment.file_url"
                       target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Lihat File"
                     >
                       <VIcon icon="tabler-eye" />
 
@@ -2142,39 +1967,33 @@ onMounted(async () => {
               </VChip>
             </div>
 
-            <VTable class="text-no-wrap rounded border">
+            <VTable class="rt-tabel">
+              <colgroup>
+                <col style="inline-size: 3.5rem;">
+                <col>
+                <col style="inline-size: 12%;">
+                <col style="inline-size: 12%;">
+                <col style="inline-size: 12%;">
+                <col style="inline-size: 13%;">
+              </colgroup>
+
               <thead>
                 <tr>
-                  <th width="50">
+                  <th class="rt-no">
                     No
                   </th>
-
-                  <th>
-                    Item
-                  </th>
-
+                  <th>Item</th>
                   <th class="text-end">
                     Qty Received
                   </th>
-
                   <th class="text-end">
                     Sudah Return
                   </th>
-
                   <th class="text-end">
                     Qty Return
                   </th>
-
                   <th class="text-end">
                     Sisa Returnable
-                  </th>
-
-                  <th>
-                    Alasan
-                  </th>
-
-                  <th>
-                    Catatan
                   </th>
                 </tr>
               </thead>
@@ -2184,22 +2003,16 @@ onMounted(async () => {
                   v-for="(item, index) in paginatedDetailItems"
                   :key="item.id || item.public_id"
                 >
-                  <td>
+                  <td class="rt-no">
                     {{
                       detailItemPerPage === 'ALL'
                         ? Number(index) + 1
-                        : (
-                            (
-                              Number(detailItemPage) - 1
-                            )
-                            * Number(detailItemPerPage)
-                          )
-                          + Number(index)
-                          + 1
+                        : ((Number(detailItemPage) - 1) * Number(detailItemPerPage)) + Number(index) + 1
                     }}
                   </td>
 
-                  <td>
+                  <!-- Satuan, alasan, dan catatan turun ke bawah nama item. -->
+                  <td class="rt-judul">
                     <div class="font-weight-medium">
                       {{ toTitleCase(item.nama_item) }}
                     </div>
@@ -2207,63 +2020,57 @@ onMounted(async () => {
                     <div class="text-caption text-medium-emphasis">
                       {{ item.unit_name || item.unit || '-' }}
                     </div>
-                  </td>
 
-                  <td class="text-end">
-                    {{ formatDecimalQty(item.qty_received) }}
-                  </td>
-
-                  <td class="text-end">
-                    {{ formatDecimalQty(item.qty_returned_before) }}
-                  </td>
-
-                  <td class="text-end">
-                    <VChip
-                      color="primary"
-                      variant="tonal"
-                      size="small"
+                    <div
+                      v-if="item.reason_name || item.reason_notes"
+                      class="text-caption text-pre-line"
                     >
-                      {{ formatDecimalQty(item.qty_return) }}
-                    </VChip>
-                  </td>
-
-                  <td class="text-end">
-                    <VChip
-                      :color="
-                        Number(
-                          item.qty_returnable_after
-                          || 0
-                        ) > 0
-                          ? 'warning'
-                          : 'success'
-                      "
-                      variant="tonal"
-                      size="small"
-                    >
-                      {{
-                        formatDecimalQty(
-                          item.qty_returnable_after,
-                        )
-                      }}
-                    </VChip>
-                  </td>
-
-                  <td>
-                    <div class="font-weight-medium">
-                      {{ item.reason_name || '-' }}
+                      <span
+                        v-if="item.reason_name"
+                        class="font-weight-medium"
+                      >{{ item.reason_name }}</span>
+                      <template v-if="item.reason_name && item.reason_notes">
+                        —
+                      </template>
+                      {{ item.reason_notes || '' }}
                     </div>
                   </td>
 
-                  <td>
-                    {{ item.reason_notes || '-' }}
+                  <td
+                    class="rt-angka"
+                    data-label="Qty Received"
+                  >
+                    {{ formatDecimalQty(item.qty_received) }}
+                  </td>
+
+                  <td
+                    class="rt-angka"
+                    data-label="Sudah Return"
+                  >
+                    {{ formatDecimalQty(item.qty_returned_before) }}
+                  </td>
+
+                  <td
+                    class="rt-angka font-weight-bold text-primary"
+                    data-label="Qty Return"
+                  >
+                    {{ formatDecimalQty(item.qty_return) }}
+                  </td>
+
+                  <td
+                    class="rt-angka font-weight-medium"
+                    :class="Number(item.qty_returnable_after || 0) > 0 ? 'text-warning' : 'text-success'"
+                    data-label="Sisa Returnable"
+                  >
+                    {{ formatDecimalQty(item.qty_returnable_after) }}
                   </td>
                 </tr>
 
-                <tr v-if="!detailItems.length">
-                  <td
-                    colspan="8"
-                    class="text-center py-8 text-medium-emphasis"
-                  >
+                <tr
+                  v-if="!detailItems.length"
+                  class="rt-kosong"
+                >
+                  <td colspan="6">
                     Item Goods Return belum tersedia.
                   </td>
                 </tr>

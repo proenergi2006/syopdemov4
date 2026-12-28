@@ -55,6 +55,18 @@ return [
 
     'delete_accurate_failed' => 'This document could not be deleted in Accurate, so the deletion was cancelled. The Other Payment is still intact. Accurate said: :reason',
 
+    'reject_accurate_failed' => 'This document could not be removed from Accurate, so the rejection was cancelled. The Other Payment is still running. Accurate said: :reason',
+
+    'cancel_accurate_failed' => 'This document could not be removed from Accurate, so the cancellation was cancelled. The Other Payment is still valid. Accurate said: :reason',
+
+    'forbidden_cancel' => 'You do not have access to cancel Other Payments.',
+
+    'cancel_not_approved' => 'Only fully approved Other Payments can be cancelled.',
+
+    'cancel_reason_required' => 'A cancellation reason of at least 3 characters is required.',
+
+    'cancelled' => 'Other Payment cancelled, and its document has been removed from Accurate. The documents inside it can be used by another voucher.',
+
     'delete_local_failed' => 'The document was deleted in Accurate, but the Other Payment could not be deleted here. Do not press Save on this voucher -- that would raise a new document in Accurate. Try deleting it once more, and report it if it fails again.',
 
     'deleted' => 'Other Payment deleted.',
@@ -82,37 +94,40 @@ return [
     | Sending evidence files to Accurate
     |--------------------------------------------------------------------------
     */
-    'attachment_file_missing' => 'The file was not found in storage. Re-upload that evidence on the source document, then save this Other Payment again.',
+    'attachment_file_missing' => 'The file is no longer in storage, re-upload it on the source document',
 
-    'attachment_unreadable' => 'The file exists but could not be read. Re-upload that evidence on the source document.',
+    'attachment_unreadable' => 'The file could not be read, re-upload it on the source document',
 
-    'attachment_bad_type' => 'Accurate does not accept :type files. Only :allowed are accepted.',
+    'attachment_bad_type' => 'Accurate does not accept :type files, only :allowed',
 
-    'attachment_too_big' => 'It is :size, over Accurate\'s :max limit per file.',
+    'attachment_too_big' => 'It is :size, over Accurate\'s :max limit per file',
 
-    'attachment_too_many' => 'The Accurate document has reached its maximum of :max files.',
+    'attachment_too_many' => 'The Accurate document is full, its limit is :max files',
 
-    'attachment_no_answer' => 'Accurate gave no readable answer. Try saving once more.',
+    'attachment_no_answer' => 'Accurate gave no readable answer',
 
-    'attachment_rejected_unknown' => 'Accurate rejected it without giving a reason.',
-
-
-
-    'attachment_delete_failed' => 'could not be deleted in Accurate -- :reason. Save once more to retry',
+    'attachment_rejected_unknown' => 'Accurate rejected it without giving a reason',
 
 
 
-    'attachment_no_remote_id' => 'cannot be deleted from here because its attachment id was never recorded -- it must be removed by hand in Accurate',
-
-    'attachment_partial' => ':failed of :total evidence files have not reached Accurate. :detail Save once more to retry the ones that failed.',
-
-    'attachment_leftover' => 'Old evidence still attached in Accurate although this voucher no longer uses it (:count). :detail',
+    'attachment_delete_failed' => 'Could not be deleted in Accurate: :reason',
 
 
 
-    'attachment_detail' => ':name (:reason)',
+    'attachment_no_remote_id' => 'Its attachment id was never recorded, it has to be removed by hand in Accurate',
 
-    'attachment_and_more' => 'and :count more.',
+    'attachment_partial' => ':failed of :total evidence files have not reached Accurate. :detail',
+
+    'attachment_leftover' => 'Old evidence is still attached in Accurate although this voucher no longer uses it (:count). :detail',
+
+
+
+    'attachment_detail' => ':reason (:names)',
+
+    'attachment_and_more' => 'and :count more',
+
+    /* Lihat keterangan di berkas id-nya. */
+    'attachment_retry' => 'Save once more after fixing them.',
 
     /*
     |--------------------------------------------------------------------------
@@ -145,6 +160,10 @@ return [
 
     'approval_reject_needs_notes' => 'A reason for the rejection is required.',
 
+    'approval_requester_needs_single_source' => 'Step ":step" is approved by the source document\'s requester, so this voucher must hold exactly one document -- it currently holds :count. One approval must not release money belonging to more than one person.',
+    'approval_requester_unknown_source' => 'Step ":step" does not recognise source document type ":type", so its requester cannot be determined.',
+    'approval_requester_source_missing' => 'Step ":step" could not find this voucher\'s source document, so its requester cannot be determined.',
+    'approval_requester_not_found' => 'Step ":step" found no requester on the source document. Check the requester on that document, then submit again.',
     'approval_already_built' => 'The approval chain for this Other Payment has already been built.',
 
     'approval_amount_zero' => 'The Other Payment amount must be greater than 0 before it can be submitted.',
@@ -168,6 +187,8 @@ return [
     'approval_criteria_area' => 'area :value',
     'approval_criteria_department' => 'department :value',
     'approval_criteria_category' => 'transaction category :value',
+    'sources_single_type' => 'One Other Payment may only cover a single source document type. Currently selected: :types.',
+    'approval_criteria_source_type' => 'source document type :value',
     'approval_criteria_amount' => 'amount Rp :value',
     'approval_criteria_join' => 'and',
 
@@ -190,4 +211,41 @@ return [
     'approval_skipped_any' => 'Skipped because approval mode ANY was already satisfied by :name.',
 
     'approval_cancelled_by_reject' => 'Cancelled because the Other Payment was rejected.',
+    /*
+    |--------------------------------------------------------------------------
+    | Excel export
+    |--------------------------------------------------------------------------
+    | Column headings are read by OtherPaymentExport through __(), so the key
+    | names also decide the column order in the file -- see headings() there.
+    |--------------------------------------------------------------------------
+    */
+    'export' => [
+        'forbidden' => 'You do not have access to export Other Payment data.',
+        'failed' => 'The Other Payment export could not be processed.',
+        'filename' => 'Other_Payment',
+        'sheet_title' => 'Other Payment',
+        'no_item' => '(no line items)',
+
+        'columns' => [
+            'no' => 'No',
+            'other_payment_number' => 'Other Payment No.',
+            'date' => 'Date',
+            'branch' => 'Branch',
+            'department' => 'Department',
+            'document_type' => 'Document Type',
+            'source_documents' => 'Source Documents',
+            'notes' => 'Notes',
+            'item_date' => 'Line Date',
+            'item_description' => 'Line Description',
+            'item_category' => 'Line Category',
+            'item_qty' => 'Qty',
+            'item_unit_price' => 'Unit Price',
+            'item_amount' => 'Line Amount',
+            'item_source_document' => 'Line Source Document',
+            'total_amount' => 'Voucher Total',
+            'status' => 'Status',
+            'accurate_number' => 'Accurate No.',
+            'created_by' => 'Created By',
+        ],
+    ],
 ];

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\HasRevisions;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\SoftDeletes;
@@ -12,13 +13,16 @@ use Illuminate\Support\Facades\Crypt;
 |--------------------------------------------------------------------------
 | Pengisian kembali plafon petty cash
 |--------------------------------------------------------------------------
-| Diajukan ADH, disetujui Kacab, lalu Finance di HO. Sesudah disetujui penuh,
-| buku mutasi mencatat satu baris TOPUP dan saldo kembali ke plafon.
+| Diajukan ADH, disetujui Kacab, lalu Finance di HO.
 |
-| Tidak ada tahap pencairan terpisah seperti pada petty cash. Alasannya:
-| di petty cash, persetujuan dan keluarnya uang dikerjakan orang yang berbeda
-| pada waktu yang berbeda; di sini yang menyetujui terakhir adalah Finance
-| yang juga mengirim uangnya, jadi satu tindakan.
+| SALDO PLAFON TIDAK DIISI DI SINI. Persetujuan top up berhenti pada
+| "disetujui"; buku mutasi baru mencatat baris TOPUP ketika Jurnal Umum atas
+| dokumen ini disetujui penuh. Alasannya akuntansi: kas kecil benar-benar
+| terisi saat jurnalnya terbit, bukan saat pengajuannya disetujui.
+|
+| credited_at menandai sudah atau belumnya pengisian itu. Selama ia NULL,
+| dokumen yang sudah APPROVED tetap memegang jatah "satu top up berjalan per
+| plafon" -- lihat scopeBerjalan() dan migrasi 2026_12_16_100000.
 |
 | amount DIBEKUKAN saat diajukan dan tidak dihitung ulang -- lihat keterangan
 | di migrasi 2026_11_04_100200 untuk alasannya dan akibatnya.
@@ -73,6 +77,13 @@ class PettyCashTopup extends Model
         'cancelled_by',
         'cancelled_at',
         'cancellation_notes',
+
+        /*
+        | Jam dan pelaku pengisian saldo plafon. Distempel saat Jurnal Umum
+        | atas dokumen ini disetujui penuh, bukan saat top up-nya disetujui.
+        */
+        'credited_by',
+        'credited_at',
     ];
 
     protected $casts = [
@@ -90,6 +101,7 @@ class PettyCashTopup extends Model
         'final_approved_at' => 'datetime',
         'rejected_at' => 'datetime',
         'cancelled_at' => 'datetime',
+        'credited_at' => 'datetime',
         'revision_count' => 'integer',
     ];
 
@@ -119,14 +131,14 @@ class PettyCashTopup extends Model
     | plafon. Yang sudah disetujui penuh, ditolak, atau dibatalkan tidak lagi
     | menghalangi.
     |
-    | Disebut di satu tempat karena pembacanya ada tiga yang berjauhan:
-    | indeks unik parsial di basis data, peringatan saldo rendah di perintah
-    | terjadwal, dan keadaan plafon yang dibaca formulir. Ketiganya harus
-    | sepakat; yang satu lupa diperbarui akan membuka celah top up ganda
-    | tanpa satu pun galat yang terlihat.
-    |
     | NEED REVISION ikut di sini, dan itu pokoknya: dokumen yang sedang
     | direvisi justru sedang menunggu dikerjakan, bukan sudah selesai.
+    |
+    | TIDAK LENGKAP DENGAN SENDIRINYA. Sejak pengisian saldo dipindahkan ke
+    | Jurnal Umum, dokumen APPROVED yang jurnalnya belum terbit juga masih
+    | memegang jatahnya. Keadaan itu tidak bisa dinyatakan sebagai daftar
+    | status, jadi yang berhak dipakai sebagai penjaga adalah scopeBerjalan()
+    | di bawah -- daftar ini hanya salah satu bahannya.
     |
     | @return array<int, string>
     */
@@ -137,6 +149,42 @@ class PettyCashTopup extends Model
             self::STATUS_IN_PROGRESS,
             self::STATUS_NEED_REVISION,
         ];
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Masih memegang jatah "satu top up berjalan per plafon"
+    |--------------------------------------------------------------------------
+    | Bentuknya WAJIB sama persis dengan predikat indeks parsial
+    | petty_cash_topups_running_unique. Keduanya menjawab pertanyaan yang
+    | sama; yang satu menolak di basis data, yang satu menjelaskannya lebih
+    | dulu di layar. Berbeda sedikit saja, layar akan mempersilakan menyimpan
+    | sesuatu yang kemudian ditolak dengan pesan yang tidak bisa dibaca
+    | siapa pun.
+    |
+    | Dua hal yang dicakup:
+    |   - status yang nasibnya belum selesai (statusBerjalan), DAN
+    |   - APPROVED yang saldonya belum diisi -- jurnalnya belum terbit, jadi
+    |     kekurangan yang sama masih menganga dan top up kedua akan dihitung
+    |     dari angka yang sama persis.
+    */
+    public function scopeBerjalan(Builder $query): Builder
+    {
+        return $query->where(function (Builder $q): void {
+            $q->whereIn('status', self::statusBerjalan())
+                ->orWhere(function (Builder $r): void {
+                    $r->where('status', self::STATUS_APPROVED)
+                        ->whereNull('credited_at');
+                });
+        });
+    }
+
+    /**
+     * Saldo plafon sudah pernah diisi dari dokumen ini.
+     */
+    public function sudahMengisiSaldo(): bool
+    {
+        return $this->credited_at !== null;
     }
 
     /*
@@ -193,6 +241,68 @@ class PettyCashTopup extends Model
     public function ceiling()
     {
         return $this->belongsTo(PettyCashCeiling::class, 'petty_cash_ceiling_id');
+    }
+
+    /*
+    | Bukti pendukung pengajuan. Diurutkan dari yang paling lama supaya
+    | susunannya di layar sama dengan urutan diunggahnya -- tanpa orderBy,
+    | PostgreSQL tidak menjanjikan urutan apa pun, dan daftar yang berubah
+    | susunan tiap kali dimuat membuat orang mengira ada yang berganti.
+    */
+    public function attachments()
+    {
+        return $this->hasMany(PettyCashTopupAttachment::class, 'petty_cash_topup_id')
+            ->orderBy('id');
+    }
+
+    /*
+    | Dokumen petty cash yang menjadi dasar top up ini.
+    |
+    | SELURUH barisnya, yang sudah dilepas sekalian -- detail top up yang
+    | ditolak harus tetap bisa menyebut dokumen apa saja yang pernah ia
+    | tanggung. Yang menyaring "masih memegang" adalah
+    | itemsAktif(), bukan relasi ini.
+    */
+    public function items()
+    {
+        return $this->hasMany(PettyCashTopupItem::class, 'petty_cash_topup_id')
+            ->orderBy('received_at')
+            ->orderBy('id');
+    }
+
+    /*
+    | Yang masih memegang dokumennya. Syaratnya released_at, bentuk yang sama
+    | persis dengan indeks parsial petty_cash_topup_items_document_active_unique.
+    */
+    public function itemsAktif()
+    {
+        return $this->items()->whereNull('released_at');
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Jurnal Umum yang MASIH HIDUP atas dokumen ini
+    |--------------------------------------------------------------------------
+    | Tautannya tidak lewat foreign key: Jurnal Umum menampung beberapa jenis
+    | dokumen sumber, jadi yang menunjuk ke sini adalah pasangan
+    | (document_type, source_id). Syarat document_type karena itu WAJIB ikut --
+    | tanpa ia, source_id 80 akan cocok dengan dokumen apa pun bernomor 80 di
+    | modul mana pun.
+    |
+    | "Masih hidup" = statusnya bukan REJECTED/CANCELLED, syarat yang sama
+    | persis dengan indeks parsial journal_vouchers_source_unique. DRAFT ikut
+    | dihitung hidup: begitu seseorang menarik top up ini ke Jurnal Umum,
+    | dokumennya sudah dipegang pembukuan.
+    |
+    | Dipakai sebagai relasi, bukan kueri lepas, supaya daftar berisi 100
+    | baris cukup membayar satu kueri tambahan -- bukan seratus.
+    */
+    public function jurnalUmumHidup()
+    {
+        return $this->hasMany(JournalVoucher::class, 'source_id')
+            ->where('document_type', 'PETTY_CASH_TOPUP')
+            ->whereNotIn('status', JournalVoucher::STATUS_MELEPAS)
+            ->orderByDesc('id');
     }
 
     public function branchData()

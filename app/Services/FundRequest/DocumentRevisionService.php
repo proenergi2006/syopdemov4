@@ -69,6 +69,7 @@ class DocumentRevisionService
         ?int $stepOrder = null,
         ?string $stepLabel = null,
         ?string $approvedStatus = null,
+        bool $pertahankanRantai = false,
     ): array {
         $tolak = static fn (string $kunci, int $kode, array $ganti = []): array => [
             'ok' => false,
@@ -115,12 +116,13 @@ class DocumentRevisionService
         | lagi pada hari ada status baru.
         */
         if (strtoupper((string) $document->status) !== $from) {
-            return $tolak(
-                $from === FundRequestRevision::FROM_RECEIPT
-                    ? 'fund_request_messages.return_for_revision.only_received'
-                    : 'fund_request_messages.return_for_revision.only_in_progress',
-                422,
-            );
+            $kunciStatus = match ($from) {
+                FundRequestRevision::FROM_RECEIPT => 'only_received',
+                FundRequestRevision::FROM_FINANCE => 'only_finance_stage',
+                default => 'only_in_progress',
+            };
+
+            return $tolak('fund_request_messages.return_for_revision.' . $kunciStatus, 422);
         }
 
         $reason = trim((string) $reason);
@@ -215,7 +217,26 @@ class DocumentRevisionService
 
         /* Dipotret sebelum apa pun berubah. */
         $potret = $document->revisionSnapshot();
-        $rantai = $this->arsipkanRantaiApproval($document);
+
+        /*
+        | RANTAINYA DIPOTRET SELALU, DIBONGKAR HANYA BILA PERLU.
+        |
+        | Dua pintu pertama membongkarnya karena pengajuan ulangnya memang
+        | memulai approval dari awal, dan generatornya menolak jalan selama
+        | masih ada baris approval untuk dokumen ini.
+        |
+        | Pintu Finance tidak: dokumennya sudah disetujui penuh, dan
+        | pengajuan ulangnya kembali langsung ke Finance tanpa melewati
+        | approval lagi. Membongkar rantainya di sana berarti membuang tanda
+        | tangan approver yang sah -- dan cetakan dokumennya kehilangan
+        | seluruh tanda tangan yang justru membuatnya berlaku.
+        |
+        | Potretnya tetap diambil pada kedua jalan, supaya riwayat revisi
+        | menyimpan keadaan rantai pada saat dokumennya dikembalikan.
+        */
+        $rantai = $pertahankanRantai
+            ? $this->potretRantaiApproval($document)
+            : $this->arsipkanRantaiApproval($document);
 
         $revisi = FundRequestRevision::create([
             'document_type' => $document->getMorphClass(),
@@ -541,7 +562,53 @@ class DocumentRevisionService
             ->orderBy('id')
             ->get();
 
-        $arsip = $baris
+        $arsip = $this->petakanRantai($baris);
+
+        /*
+        | Dihapus memakai kunci barisnya, bukan lewat relasinya.
+        |
+        | Tabel approval keempat modul tidak memakai soft delete, jadi
+        | penghapusan ini sungguhan -- dan itu yang dibutuhkan: generator
+        | menolak jalan selama masih ada baris approval untuk dokumen ini.
+        */
+        if ($baris->isNotEmpty()) {
+            $document->approvals()->whereKey($baris->modelKeys())->delete();
+        }
+
+        return $arsip;
+    }
+
+    /**
+     * Potret rantai approval TANPA membongkarnya.
+     *
+     * Dipakai pintu Finance, yang pengajuan ulangnya tidak melewati approval
+     * lagi. Isinya sama persis dengan arsipkanRantaiApproval() -- sengaja satu
+     * pemeta untuk keduanya, supaya riwayat revisi berbunyi sama entah
+     * rantainya dibongkar atau tidak.
+     *
+     * @return array<int, array<string, mixed>>
+     */
+    private function potretRantaiApproval(Model $document): array
+    {
+        if (!method_exists($document, 'approvals')) {
+            return [];
+        }
+
+        return $this->petakanRantai(
+            $document->approvals()
+                ->orderBy('step_order')
+                ->orderBy('id')
+                ->get(),
+        );
+    }
+
+    /**
+     * @param  \Illuminate\Support\Collection<int, mixed>  $baris
+     * @return array<int, array<string, mixed>>
+     */
+    private function petakanRantai($baris): array
+    {
+        return $baris
             ->map(static fn ($a): array => [
                 'step_order' => $a->step_order,
                 'label' => $a->label,
@@ -557,19 +624,6 @@ class DocumentRevisionService
                 'notes' => $a->notes,
             ])
             ->all();
-
-        /*
-        | Dihapus memakai kunci barisnya, bukan lewat relasinya.
-        |
-        | Tabel approval keempat modul tidak memakai soft delete, jadi
-        | penghapusan ini sungguhan -- dan itu yang dibutuhkan: generator
-        | menolak jalan selama masih ada baris approval untuk dokumen ini.
-        */
-        if ($baris->isNotEmpty()) {
-            $document->approvals()->whereKey($baris->modelKeys())->delete();
-        }
-
-        return $arsip;
     }
 
     /**

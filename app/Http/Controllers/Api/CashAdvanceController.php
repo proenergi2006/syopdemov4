@@ -10,6 +10,7 @@ use App\Http\Controllers\Concerns\SchedulesPayment;
 use App\Http\Controllers\Controller;
 use App\Support\OtherPaymentDisbursementGuard;
 use App\Support\DocumentActionScope;
+use App\Support\DocumentChainGuard;
 use App\Support\LineAttachment;
 use App\Support\UserHomeAccess;
 use App\Services\FundRequest\CombinedPrintComposer;
@@ -136,6 +137,14 @@ class CashAdvanceController extends Controller
                 'can_disburse' => $user->hasPermission('cash_advance.disburse'),
 
                 /*
+                | Penolakan di meja Finance. Dipakai layar untuk menentukan
+                | perlu tidaknya kolom saringan dan tombolnya disiapkan sama
+                | sekali -- boleh tidaknya BARIS TERTENTU ditolak dijawab
+                | per baris, karena statusnya ikut menentukan.
+                */
+                'can_finance_reject' => $user->hasPermission('cash_advance.finance_reject'),
+
+                /*
                 | Menentukan bentuk layar penerimaan: sekadar pertanyaan
                 | "terima berkas ini?", atau modal berisi rincian yang
                 | nominalnya bisa dibetulkan.
@@ -259,11 +268,45 @@ class CashAdvanceController extends Controller
                     ->all(),
             );
 
+            $canFinanceReject = $user->hasPermission('cash_advance.finance_reject');
+
+            /*
+            | FPU yang sedang dipegang dokumen lain yang masih hidup.
+            |
+            | SATU kueri per halaman untuk masing-masing rantai, bukan satu
+            | per baris: penjaga rantainya menembak database setiap kali
+            | ditanya, dan daftar ini memuat sampai 100 baris sekaligus.
+            |
+            | Dua rantai, sama persis dengan yang ditegakkan financeReject():
+            | realisasi yang sudah dibuat, dan voucher yang sudah mengangkat.
+            */
+            $idHalaman = collect($records->items())
+                ->pluck('id')
+                ->map(fn ($id): int => (int) $id)
+                ->all();
+
+            $ditahanRealisasi = $canFinanceReject
+                ? DocumentChainGuard::scopeLive(
+                    CashAdvanceRealization::query()->whereIn('cash_advance_id', $idHalaman),
+                )->pluck('cash_advance_id')->map(fn ($id): int => (int) $id)->flip()
+                : collect();
+
+            $ditahanVoucher = $canFinanceReject
+                ? collect(
+                    OtherPaymentDisbursementGuard::holdingSourceIds('FPU')
+                        ->whereIn('ops.source_id', $idHalaman)
+                        ->pluck('source_id'),
+                )->map(fn ($id): int => (int) $id)->flip()
+                : collect();
+
             $records->through(
                 function (CashAdvance $cashAdvance) use (
                     $user,
                     $approvalService,
                     $canSubmit,
+                    $canFinanceReject,
+                    $ditahanRealisasi,
+                    $ditahanVoucher,
                     $perdinSaya,
                 ): array {
                     $status = strtoupper(trim((string) $cashAdvance->status));
@@ -386,6 +429,25 @@ class CashAdvanceController extends Controller
                                 'owner' => 'created_by',
                             ],
                         ),
+
+                        /*
+                        | Penentu tombol "Tolak" di meja Finance, DIHITUNG
+                        | PER BARIS -- syaratnya sama persis dengan yang
+                        | ditegakkan financeReject(), bukan aturan tiruan.
+                        |
+                        | Tanpa pemeriksaan rantai di sini, tombolnya muncul
+                        | pada dokumen yang sudah punya realisasi atau sudah
+                        | diangkat Other Payment, dan yang menekannya baru
+                        | tahu setelah mengetik alasan penolakan.
+                        */
+                        'can_finance_reject' => $canFinanceReject
+                            && in_array(
+                                $status,
+                                [CashAdvance::STATUS_APPROVED, CashAdvance::STATUS_RECEIVED],
+                                true,
+                            )
+                            && !$ditahanRealisasi->has((int) $cashAdvance->id)
+                            && !$ditahanVoucher->has((int) $cashAdvance->id),
 
                         /*
                         | Penanda revisi untuk daftar.
@@ -2447,10 +2509,12 @@ class CashAdvanceController extends Controller
 
                 return response()->json([
                     'success' => false,
-                    'message' => __('cash_advance_messages.cancel.has_realization', [
-                        'realization_number' => $activeRealization->realization_number ?: '-',
-                        'realization_status' => $activeRealization->status,
-                    ]),
+                    'message' => DocumentChainGuard::message(
+                        __('document_chain.module.cash_advance'),
+                        __('document_chain.module.cash_advance_realization'),
+                        $activeRealization,
+                        'realization_number',
+                    ),
                 ], 422);
             }
 
@@ -2499,19 +2563,228 @@ class CashAdvanceController extends Controller
      */
     private function findActiveRealization(CashAdvance $cashAdvance): ?CashAdvanceRealization
     {
-        $released = CashAdvanceRealization::RELEASED_STATUSES;
+        /*
+        | Syaratnya pindah ke App\Support\DocumentChainGuard pada 22 Desember
+        | 2026, tanpa mengubah keputusannya: RELEASED_STATUSES berisi
+        | REJECTED dan CANCELLED, sama persis dengan DEAD_STATUSES di sana.
+        |
+        | Konstanta RELEASED_STATUSES SENGAJA dibiarkan di modelnya: ia masih
+        | dibaca tempat lain yang bukan soal rantai dokumen.
+        */
+        $realisasi = DocumentChainGuard::firstLive(
+            CashAdvanceRealization::query()->where('cash_advance_id', $cashAdvance->id),
+        );
 
-        return CashAdvanceRealization::query()
-            ->where('cash_advance_id', $cashAdvance->id)
-            ->whereRaw(
-                'UPPER(TRIM(status)) NOT IN (' . implode(
-                    ', ',
-                    array_fill(0, count($released), '?'),
-                ) . ')',
-                $released,
-            )
-            ->orderByDesc('id')
-            ->first();
+        return $realisasi instanceof CashAdvanceRealization ? $realisasi : null;
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Penolakan di meja Finance
+    |--------------------------------------------------------------------------
+    | Dokumen yang sudah lolos approval masih bisa ditolak -- oleh PIC Finance,
+    | bukan oleh penyetuju. Berada DI LUAR approval flow: yang berwenang adalah
+    | pemegang permission cash_advance.finance_reject, dan rantai approval
+    | dokumennya sudah tuntas sebelum pintu ini terbuka.
+    |
+    | KENAPA PERLU, padahal sudah ada Batalkan.
+    |
+    | Keduanya menutup dokumen, tetapi berbunyi berbeda bagi yang membacanya
+    | kemudian: dokumen yang DIBATALKAN ditarik kembali oleh pihak pemohon,
+    | yang DITOLAK tidak diterima oleh pihak yang memeriksanya. Memaksa Finance
+    | memakai Batalkan menuliskan sejarah yang keliru di dokumen -- seolah
+    | pemohonnya sendiri yang berubah pikiran.
+    |
+    | JENDELANYA: APPROVED dan RECEIVED.
+    |
+    | Seluruh rentang saat dokumennya ada di meja Finance dan uangnya belum
+    | berpindah. Setelah DISBURSED pintunya tertutup: yang sudah dicairkan
+    | tidak ditolak, melainkan ditagih kembali -- dan itu bukan pekerjaan
+    | tombol.
+    |
+    | RANTAI APPROVAL TIDAK DISENTUH.
+    |
+    | Berbeda dari reject() yang membatalkan step-step yang masih menunggu,
+    | di sini tidak ada yang menunggu: approvalnya sudah selesai seluruhnya.
+    | Menandai baris-baris itu "dibatalkan" akan menghapus catatan bahwa
+    | approvalnya memang pernah terjadi, padahal justru itu yang menjelaskan
+    | kenapa dokumen ini sempat sampai ke meja Finance.
+    |
+    | Aturan yang sama persis berlaku di Claim.
+    |--------------------------------------------------------------------------
+    */
+    public function financeReject(
+        string $publicId,
+        Request $request,
+        CashAdvanceApprovalService $approvalService,
+        CashAdvanceNotificationService $notificationService,
+        CashAdvanceMailService $mailService,
+    ): JsonResponse {
+        $user = $request->user();
+
+        if (!$user || !$user->hasPermission('cash_advance.finance_reject')) {
+            return response()->json([
+                'success' => false,
+                'message' => __('cash_advance_messages.finance_reject.forbidden'),
+            ], 403);
+        }
+
+        /*
+        | Alasan WAJIB, tidak seperti penolakan approval yang boleh kosong.
+        |
+        | Penyetuju yang menolak berdiri di dalam alur yang pemohonnya ikuti;
+        | Finance berdiri di luarnya, dan dokumen yang sudah disetujui
+        | berjenjang lalu ditolak tanpa sepatah kata adalah keadaan yang tidak
+        | bisa ditelusuri siapa pun.
+        */
+        $validated = $request->validate([
+            'notes' => ['required', 'string', 'max:2000'],
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $id = Crypt::decryptString($publicId);
+
+            $cashAdvance = CashAdvance::query()
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            $status = strtoupper(trim((string) $cashAdvance->status));
+
+            if (!in_array(
+                $status,
+                [CashAdvance::STATUS_APPROVED, CashAdvance::STATUS_RECEIVED],
+                true,
+            )) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => __('cash_advance_messages.finance_reject.wrong_status'),
+                ], 422);
+            }
+
+            $penahan = $this->penahanRantai($cashAdvance);
+
+            if ($penahan !== null) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => $penahan,
+                ], 422);
+            }
+
+            $approvalService->markCashAdvanceRejected(
+                $cashAdvance,
+                $user,
+                $this->clean($validated['notes']),
+            );
+
+            DB::commit();
+
+            $cashAdvance->refresh();
+
+            /*
+            | Kabarnya sama persis dengan penolakan approval: yang membacanya
+            | pemohon, dan yang perlu ia ketahui sama -- dokumennya ditolak,
+            | oleh siapa, dengan alasan apa. Dari mana penolakannya datang
+            | adalah urusan dalam, bukan urusan orang yang menunggu uangnya.
+            */
+            try {
+                $notificationService->notifyRejected($cashAdvance, $user);
+
+                $mailService->sendRejected(
+                    $cashAdvance,
+                    $user,
+                    $validated['notes'],
+                );
+            } catch (\Throwable $notifyError) {
+                Log::error('[FPU] Notify finance reject gagal', [
+                    'cash_advance_id' => $cashAdvance->id,
+                    'message' => $notifyError->getMessage(),
+                ]);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => __('cash_advance_messages.finance_reject.success'),
+                'data' => [
+                    'id' => $cashAdvance->id,
+                    'public_id' => $cashAdvance->encrypted_id,
+                    'advance_number' => $cashAdvance->advance_number,
+                    'status' => $cashAdvance->status,
+                ],
+            ], 200);
+        } catch (ValidationException $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first()
+                    ?? __('cash_advance_messages.finance_reject.failed'),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            Log::error('[FPU] Finance reject error', [
+                'public_id' => $publicId,
+                'user_id' => $user->id,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('cash_advance_messages.finance_reject.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
+    /**
+     * Kalimat penolakan bila ada dokumen atas yang masih berdiri -- null bila bebas.
+     *
+     * Dua rantai diperiksa berurutan: realisasi yang sudah dibuat atas FPU ini,
+     * dan Other Payment yang sudah mengangkatnya. Yang pertama ditemukan yang
+     * disebut; menyebut keduanya sekaligus tidak menambah tindakan apa pun bagi
+     * yang membacanya, sebab ia tetap harus menutup yang satu dulu lalu
+     * mencoba lagi.
+     */
+    private function penahanRantai(CashAdvance $cashAdvance): ?string
+    {
+        $realisasi = $this->findActiveRealization($cashAdvance);
+
+        if ($realisasi) {
+            return DocumentChainGuard::message(
+                __('document_chain.module.cash_advance'),
+                __('document_chain.module.cash_advance_realization'),
+                $realisasi,
+                'realization_number',
+                'blocked_reject',
+            );
+        }
+
+        $voucher = DocumentChainGuard::firstLive(
+            OtherPaymentDisbursementGuard::vouchersHolding('FPU', (int) $cashAdvance->id),
+            'other_payments.status',
+        );
+
+        if ($voucher) {
+            return DocumentChainGuard::message(
+                __('document_chain.module.cash_advance'),
+                __('document_chain.module.other_payment'),
+                $voucher,
+                'other_payment_number',
+                'blocked_reject',
+            );
+        }
+
+        return null;
     }
 
     /*
@@ -5299,6 +5572,7 @@ class CashAdvanceController extends Controller
             'can_cancel' => false,
             'can_receive' => false,
             'can_disburse' => false,
+            'can_finance_reject' => false,
             'can_revise_amount' => false,
             'can_unreceive' => false,
             'can_create_realization' => false,

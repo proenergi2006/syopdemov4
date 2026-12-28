@@ -50,15 +50,19 @@ use Illuminate\Support\Facades\DB;
 | yang tidak pernah diminta siapa pun.
 |
 | PERWAKILAN DIBATASI LEVEL ROLE PEMOHONNYA, bukan hanya scope PIC-nya.
-| Role level 1 -- seluruh jajaran staf -- wajib mengajukan petty cash-nya
-| sendiri, jadi claim mereka TIDAK PERNAH muncul di daftar PIC perwakilan.
-| Level 2 ke atas boleh diwakilkan, dan tetap boleh mengajukan sendiri.
+| Role level 1 dan 2 -- jajaran staf sampai supervisor -- wajib mengajukan
+| petty cash-nya sendiri, jadi claim mereka TIDAK PERNAH muncul di daftar PIC
+| perwakilan. Level 3 ke atas boleh diwakilkan, dan tetap boleh mengajukan
+| sendiri.
 |
 | Sebabnya bukan kerahasiaan melainkan pertanggungjawaban: yang menerima uang
-| tunainya nanti adalah yang menekan tombolnya, dan untuk staf, pernyataan itu
-| harus datang dari dirinya sendiri. Bagi supervisor ke atas, pekerjaan
-| administrasinya memang dikerjakan ADH -- dan uangnya pun diambil ADH untuk
-| dibagikan.
+| tunainya nanti adalah yang menekan tombolnya, dan sampai tingkat supervisor
+| pernyataan itu harus datang dari dirinya sendiri. Bagi branch head dan
+| manager ke atas, pekerjaan administrasinya memang dikerjakan ADH -- dan
+| uangnya pun diambil ADH untuk dibagikan.
+|
+| Ambangnya semula level 1. Dinaikkan ke level 2 pada 21 Desember 2026 atas
+| hasil rapat dengan Finance: supervisor pun harus mengambil uangnya sendiri.
 |
 | Yang TIDAK berubah: ambang dan ada-tidaknya kas kecil tetap DITURUNKAN dari
 | plafon cabangnya, bukan disetel di tabel pemetaan. Cabang tanpa plafon hidup
@@ -92,9 +96,12 @@ class PettyCashEligibilityService
     public const CLAIM_CABANG = 'BRANCH';
 
     /**
-     * Level role yang wajib mengajukan petty cash-nya sendiri.
+     * Level role TERTINGGI yang wajib mengajukan petty cash-nya sendiri.
+     *
+     * Level 1 dan 2 -- staf sampai supervisor -- wajib sendiri. Level 3 ke
+     * atas, yaitu branch head dan manager ke atas, boleh diwakilkan.
      */
-    public const LEVEL_WAJIB_SENDIRI = 1;
+    public const LEVEL_WAJIB_SENDIRI = 2;
 
     /**
      * Plafon hidup sebuah cabang, bila ada.
@@ -297,7 +304,7 @@ class PettyCashEligibilityService
      *
      *   - BOLEH DIBUNDEL AKUN ITU, bila $user diberikan -- claim sendiri
      *     selalu, claim orang lain sejauh scope permissionnya dan selama
-     *     pemohonnya bukan role level 1;
+     *     pemohonnya bukan role level 1 atau 2;
      *   - sudah DITERIMA (RECEIVED) -- bukan sekadar disetujui, karena di
      *     tahap penerimaanlah nominalnya terakhir bisa berubah;
      *   - nominalnya tidak melebihi ambang cabang itu;
@@ -428,13 +435,14 @@ class PettyCashEligibilityService
         }
 
         /*
-        | Saringan terakhir: claim milik role level 1 dibuang.
+        | Saringan terakhir: claim milik role level 1 dan 2 dibuang.
         |
         | Dikerjakan di PHP, bukan di SQL, dan itu bukan kemalasan. "Level
         | sebuah akun" bukan satu kolom: ia gabungan users.id_role dan seluruh
         | baris user_roles, dan aturannya -- wajib sendiri hanya bila SELURUH
-        | rolenya level 1 -- tidak punya bentuk SQL yang masih bisa dibaca
-        | orang. Daftarnya pun pendek, dibatasi cabang dan ambang nominal.
+        | rolenya level 1 atau 2 -- tidak punya bentuk SQL yang masih bisa
+        | dibaca orang. Daftarnya pun pendek, dibatasi cabang dan ambang
+        | nominal.
         |
         | Claim sendiri tidak pernah ikut terbuang, berapa pun levelnya.
         */
@@ -524,9 +532,9 @@ class PettyCashEligibilityService
     /**
      * Akun-akun yang wajib mengajukan petty cash-nya sendiri.
      *
-     * Wajib sendiri bila SELURUH rolenya berlevel 1. Satu saja role yang
-     * levelnya lebih tinggi -- atau belum diisi levelnya -- sudah membuatnya
-     * boleh diwakilkan.
+     * Wajib sendiri bila SELURUH rolenya berlevel 1 atau 2 -- staf sampai
+     * supervisor. Satu saja role yang levelnya lebih tinggi -- atau belum
+     * diisi levelnya -- sudah membuatnya boleh diwakilkan.
      *
      * Arahnya sengaja begitu: yang tidak diketahui levelnya TIDAK ditahan.
      * Ditahan, claimnya akan menghilang dari daftar PIC tanpa sebab yang

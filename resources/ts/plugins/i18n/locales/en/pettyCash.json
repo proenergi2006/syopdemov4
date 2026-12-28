@@ -39,7 +39,7 @@
     },
     "ledger": {
       "title": "Petty Cash Ledger",
-      "subtitle": "Every movement of money, one row each. This is the answer to why the balance is what it is.",
+      "subtitle": "One row for every movement in and out, so you can trace how the balance reached its current figure.",
       "empty": "No movements yet.",
       "columns": {
         "date": "Time",
@@ -48,7 +48,7 @@
         "amount": "Amount",
         "balance": "Balance After",
         "notes": "Notes",
-        "by": "By"
+        "by": "Recorded by"
       },
       "types": {
         "OPENING": "Opening balance",
@@ -56,7 +56,19 @@
         "REVERSAL": "Reversal",
         "TOPUP": "Top up",
         "ADJUSTMENT": "Adjustment"
-      }
+      },
+      "export": {
+        "button": "Export Excel",
+        "confirmTitle": "Export the ledger?",
+        "confirmText": "The {branch} petty cash ledger will be downloaded as an Excel file, matching the filter currently in use.",
+        "loading": "Preparing the file...",
+        "success": "Ledger downloaded.",
+        "failed": "Ledger export failed."
+      },
+      "allRows": "All",
+      "rowCount": "Movements recorded",
+      "showing": "{from}-{to} of {total}",
+      "emptyFiltered": "No movements of this type."
     },
     "adjust": {
       "title": "Balance Adjustment",
@@ -122,7 +134,7 @@
   },
   "list": {
     "title": "Petty Cash",
-    "subtitle": "Paying several small claims at once from the branch petty cash.",
+    "subtitle": "Pay several small claims at once from the branch petty cash.",
     "addButton": "New Petty Cash",
     "empty": "No petty cash forms yet.",
     "search": "Search number or subject",
@@ -156,7 +168,8 @@
     "menu": {
       "waitingMyApprovalBadge": "Waiting for your approval",
       "readyToReceiveBadge": "Cash ready to collect",
-      "print": "Print PDF"
+      "print": "Print PDF",
+      "waitingVoucherBadge": "Waiting for Finance"
     },
     "print": {
       "loading": "Preparing the Petty Cash printout...",
@@ -167,17 +180,29 @@
       "attachmentTitle": "Print document",
       "attachmentCount": "The claims in this document have {count} receipts.",
       "attachmentInclude": "Merge the claim receipts into one PDF",
-      "attachmentPdfNotice": "Image receipts are appended one per page, each labelled with the claim it belongs to. Receipts that are already PDFs cannot be merged — their names are still listed on the last page so they can be opened separately.",
-      "attachmentConfirm": "Print"
+      "attachmentPdfNotice": "Image receipts are added on the following pages, one per page, each labelled with the claim number it came from. Receipts that are already PDFs cannot be merged, but their names are listed on the last page so they can be opened separately.",
+      "attachmentConfirm": "Print",
+      "claimCount": "This document covers {count} claims.",
+      "claimInclude": "Merge the claim documents into one PDF",
+      "claimNotice": "Each claim is printed in full on the following pages, in the same order as the breakdown on page one, signatures included.",
+      "bothNotice": "Receipts stay with the claim they belong to rather than being gathered behind the summary, so each claim remains complete if they are later separated and no receipt is printed twice."
     },
     "cannotCreate": {
       "title": "Cannot create a petty cash form yet",
-      "noPermission": "Your account does not hold the permission to request petty cash.",
-      "noCeiling": "You hold the permission, but none of the branches you can access has an active petty cash ceiling. Petty cash can only be requested at a branch that actually keeps cash.",
+      "noPermission": "Your account does not have permission to request petty cash.",
+      "noCeiling": "You have the permission, but none of the branches you can access has an active petty cash ceiling.",
       "ceilingList": "Branches with an active ceiling: {branches}.",
       "noCeilingAtAll": "No branch has an active ceiling yet. Set one first under Master > Petty Cash Ceiling."
     },
-    "department": "Department"
+    "department": "Department",
+    "export": {
+      "button": "Export Excel",
+      "loading": "Preparing the Excel file...",
+      "success": "Petty Cash data exported.",
+      "failed": "Failed to export Petty Cash data."
+    },
+    "onlyMyReceipt": "Waiting for me to collect the cash",
+    "onlyWithoutOtherPayment": "Not yet made into an Other Payment"
   },
   "form": {
     "createTitle": "New Petty Cash",
@@ -209,8 +234,8 @@
     "claims": "Claims being paid",
     "claimsHint": "Only YOUR OWN received claims within this branch threshold appear here.",
     "claimsHintThreshold": "Only YOUR OWN received claims of at most Rp {threshold} appear here. Anything larger is paid by Finance, not from the branch petty cash.",
-    "claimsTeamHint": "Your own claims plus the claims you may file on behalf of at this branch. Staff-level claims do not appear -- they must file their own petty cash.",
-    "claimsTeamHintThreshold": "Your own claims plus the claims you may file on behalf of at this branch, received and at most Rp {threshold}. Staff-level claims do not appear -- they must file their own petty cash.",
+    "claimsTeamHint": "Your own claims plus the claims you may file on behalf of at this branch. Claims from staff and supervisors do not appear -- they must file their own petty cash.",
+    "claimsTeamHintThreshold": "Your own claims plus the claims you may file on behalf of at this branch, received and at most Rp {threshold}. Claims from staff and supervisors do not appear -- they must file their own petty cash.",
     "noEligible": "None of your claims are ready to be collected from this branch petty cash.",
     "selected": "{count} claims selected",
     "claimCount": "Claims selected",
@@ -263,9 +288,9 @@
     "approvals": "Approval History",
     "approvalsEmpty": "This document has no approval steps yet.",
     "ceiling": "Petty cash state",
-    "amountChanged": "This claim's value has since changed to Rp {now} after it was added to this petty cash form. The amount paid stays Rp {form}.",
+    "amountChanged": "After this claim was added to this form, its value changed to Rp {now}. The amount paid stays Rp {form}.",
     "amountMismatch": "The claim amount changed after it entered this form. Check before the cash is collected.",
-    "claimsReleased": "The claims above have been released from this form, so they can still go into a new Petty Cash.",
+    "claimsReleased": "The claims above have been released from this form and can go into a new Petty Cash.",
     "loadFailed": "Failed to load petty cash detail.",
     "sectionDocument": "Form Details",
     "sectionTimeline": "Document Journey",
@@ -288,7 +313,8 @@
     "expandAll": "Expand all details",
     "collapseAll": "Collapse all details",
     "claimTotal": "Claim total",
-    "noClaims": "No claims are linked to this form."
+    "noClaims": "No claims are linked to this form.",
+    "waitingVoucherNotice": "The cash is not available yet. The Other Payment for this petty cash has to be fully approved first."
   },
   "action": {
     "submit": "Submit",
@@ -303,27 +329,27 @@
     "adjust": "Adjust Balance",
     "approveConfirm": {
       "title": "Approve Petty Cash?",
-      "text": "Petty Cash {nomor} for Rp {nominal} will be approved in your name. If this is the final approval, the document is immediately ready for the requester to collect the cash.",
+      "text": "Petty Cash {nomor} for Rp {nominal} will be approved in your name. If this is the final approval, the requester can collect the cash right away.",
       "button": "Yes, approve"
     },
     "rejectConfirm": {
       "title": "Reject Petty Cash?",
-      "text": "Petty Cash {nomor} will be rejected and its journey ends here. The claims inside are released and can be used on another form. If you only want corrections, use Return for revision instead.",
+      "text": "Petty Cash {nomor} will be rejected and cannot be processed further. The claims inside are released and can be used on another form. If you only want corrections, use Return for revision instead.",
       "button": "Yes, reject"
     },
     "returnConfirm": {
       "title": "Return Petty Cash to the requester?",
-      "text": "Petty Cash {nomor} goes back to the requester along with your reason. Existing signatures are discarded, and once corrected the document restarts approval from the first step.",
+      "text": "Petty Cash {nomor} goes back to the requester along with your reason. Approvals already given no longer count, and once corrected, the document restarts approval from the first step.",
       "button": "Yes, return it"
     },
     "submitConfirm": {
       "title": "Submit Petty Cash?",
-      "text": "Petty Cash {nomor} will be submitted for approval and can no longer be changed. Its contents are checked again against the current state of the claims.",
+      "text": "Petty Cash {nomor} will be submitted for approval and can no longer be changed. On submission, its contents are checked again against the latest claim data.",
       "button": "Yes, submit"
     },
     "receiveConfirm": {
       "title": "Receive Petty Cash?",
-      "text": "You confirm that you have received Rp {nominal} in cash from the branch petty cash holder for Petty Cash {nomor}. The petty cash balance is reduced, the claims inside are marked paid, and this confirmation cannot be undone.",
+      "text": "By continuing, you confirm that you have received Rp {nominal} in cash from the branch petty cash holder for Petty Cash {nomor}. The petty cash balance will be reduced and the claims inside marked as paid. This cannot be undone.",
       "button": "Yes, I have received it"
     },
     "cancelConfirm": {
@@ -406,7 +432,7 @@
       "basisClaimCount": "{n} claim(s)",
       "basisCount": "{n} petty cash",
       "basisTotal": "Total to top up",
-      "basisPreviewNote": "Display stage. This figure is not used when saving yet -- the saved amount is still the ceiling minus the balance.",
+      "basisPreviewNote": "This figure is for reference only and is not used when saving. The saved amount is still the ceiling minus the balance.",
       "sectionDoc": "Document details",
       "date": "Date",
       "subject": "Subject",
@@ -419,29 +445,40 @@
       "threshold": "Warning threshold {percentage}%",
       "computed": "Amount to be requested",
       "computedHint": "Computed by the system: ceiling minus running balance. It cannot be typed.",
-      "fillsCeiling": "The current balance plus the top up stops exactly at the ceiling -- it never goes beyond it. The amount cannot be typed, and the system recalculates it when the document is submitted.",
+      "fillsCeiling": "This top up fills the balance exactly to the ceiling, never beyond. The amount cannot be typed, and the system recalculates it when the document is submitted.",
       "full": "The petty cash balance is already full. Nothing needs to be added.",
       "running": "A top up request is already in progress for this branch: {number} ({status}). Finish or cancel that one first.",
       "noState": "This branch’s petty cash state could not be read, so the amount cannot be computed. Make sure the branch has an active petty cash ceiling, then try again.",
       "saveConfirm": {
         "title": "Save Top Up?",
-        "text": "The amount to be requested is {nominal} -- the ceiling minus the current petty cash balance. The document is saved as a draft and does not enter approval yet; the system recalculates the amount on submission, following the petty cash balance at that moment.",
+        "text": "The amount to be requested is {nominal}, which is the ceiling minus the current petty cash balance. The document is saved as a draft and does not enter approval yet. When it is submitted, the amount is recalculated from the petty cash balance at that time.",
         "button": "Yes, save"
       },
       "updateConfirm": {
         "title": "Save Top Up Changes?",
-        "text": "Your changes to Top Up {nomor} will be saved. The amount currently stands at {nominal} -- the ceiling minus the petty cash balance -- and the system still recalculates it on submission.",
+        "text": "Your changes to Top Up {nomor} will be saved. The amount currently stands at {nominal} (the ceiling minus the petty cash balance) and will be recalculated on submission.",
         "button": "Yes, save"
       },
       "saved": "Top up saved as a draft; it has not entered approval yet.",
       "updated": "Top up changes saved.",
       "saveFailed": "Failed to save the top up.",
-      "updateFailed": "Failed to save the top up changes."
+      "updateFailed": "Failed to save the top up changes.",
+      "runningApproved": "Top Up {number} is approved, but the balance has not been credited yet because the journal voucher for that document still needs approval. Only after that can the next top up for this branch be made. If that request turns out to be wrong, you can cancel it as long as it has not been drawn into a Journal Voucher yet.",
+      "attachments": {
+        "label": "Attachments",
+        "hint": "JPG, JPEG, PNG or PDF. Up to {max} KB per file.",
+        "existing": "Already attached",
+        "pending": "Waiting to be sent ({n})",
+        "remove": "Remove",
+        "undo": "Undo",
+        "rejectedType": "\"{file}\" is neither an image nor a PDF, so it was not attached.",
+        "rejectedSize": "\"{file}\" is larger than {max} KB, so it was not attached."
+      }
     },
     "detail": {
       "title": "Top Up Detail",
       "balanceNow": "Current balance",
-      "balanceDrift": "The balance has dropped again since this request was created. The approved amount will not restore the balance exactly to the ceiling.",
+      "balanceDrift": "The balance has dropped again since this request was created, so the approved amount will not bring it back exactly to the ceiling.",
       "added": "Added",
       "notAdded": "Never added",
       "basisPeriod": "Basis period",
@@ -454,7 +491,11 @@
       "createdAt": "Created at",
       "rejectedAt": "Rejected",
       "cancelledAt": "Cancelled",
-      "basisCollectedBy": "Collected by"
+      "basisCollectedBy": "Collected by",
+      "creditedAt": "Balance credited",
+      "creditedPending": "Waiting for the journal voucher",
+      "attachmentSection": "Attachments",
+      "attachmentEmpty": "This request carries no attachments."
     },
     "action": {
       "submitConfirm": {
@@ -483,17 +524,17 @@
       "cancelTitle": "Cancel Top Up",
       "rejectConfirm": {
         "title": "Reject Top Up?",
-        "text": "Top Up {nomor} will be rejected and its journey ends here. The petty cash balance does not increase.",
+        "text": "Top Up {nomor} will be rejected and cannot be processed further. The petty cash balance does not increase.",
         "button": "Yes, reject"
       },
       "approveConfirm": {
         "title": "Approve Top Up?",
-        "text": "Top Up {nomor} will be approved. If this is the final approval, the petty cash balance increases immediately and the money is taken as sent.",
+        "text": "Top Up {nomor} will be approved. The petty cash balance does not increase at this step. It increases once the journal voucher for this document is approved.",
         "button": "Yes, approve"
       },
       "cancelConfirm": {
         "title": "Cancel this Top Up?",
-        "text": "Top Up {nomor} will be cancelled and never resubmitted. Its number has already been issued officially, so the document is kept along with your reason for cancelling. A new request can be raised afterwards.",
+        "text": "Top Up {nomor} will be cancelled and cannot be resubmitted. Its number has already been issued, so the document is kept along with your reason for cancelling. A new request can be raised afterwards.",
         "button": "Yes, cancel it"
       },
       "deleteConfirm": {
@@ -503,7 +544,7 @@
       },
       "returnConfirm": {
         "title": "Return this Top Up to its requester?",
-        "text": "Top Up {nomor} goes back to its requester along with your reason. Existing signatures are discarded, and once corrected the document restarts approval from the first step. Its number stays the same.",
+        "text": "Top Up {nomor} goes back to its requester along with your reason. Approvals already given no longer count, and once corrected, the document restarts approval from the first step. Its number stays the same.",
         "button": "Yes, return it"
       },
       "returnTitle": "Return Top Up"
@@ -516,10 +557,20 @@
     "emptySubtitle": "Rows appear here once a top up is requested.",
     "cannotCreate": {
       "title": "Cannot request a top up yet",
-      "noPermission": "Your account does not hold the permission to request a petty cash top up.",
-      "noCeiling": "You hold the permission, but none of the branches you can access has an active petty cash ceiling. A top up only refills cash that exists.",
+      "noPermission": "Your account does not have permission to request a petty cash top up.",
+      "noCeiling": "You have the permission, but none of the branches you can access has an active petty cash ceiling.",
       "ceilingList": "Branches with an active ceiling: {branches}.",
       "noCeilingAtAll": "No branch has an active ceiling yet. Set one first under Master > Petty Cash Ceiling."
+    },
+    "journal": {
+      "tag": "Already in Journal Voucher {number} ({status})",
+      "cancelBlocked": "Cancel or reject Journal Voucher {number} first. After that you can cancel this top up."
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Preparing the Excel file...",
+      "success": "Top Up Petty Cash data exported.",
+      "failed": "Failed to export Top Up Petty Cash data."
     }
   },
   "status": {

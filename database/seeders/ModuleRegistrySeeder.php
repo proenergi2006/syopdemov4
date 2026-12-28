@@ -126,19 +126,18 @@ class ModuleRegistrySeeder extends Seeder
                 ],
 
                 /*
-                | Tidak butuh scope, dan itu disengaja.
+                | TIDAK ADA permission 'approve', dan itu disengaja.
                 |
-                | Siapa yang boleh menyetujui dokumen MANA ditentukan matriks
-                | approval, bukan cakupan izin. Memberi scope di sini akan
-                | menyaring dua kali dengan dua aturan yang berbeda, dan
-                | approver yang sudah ditunjuk matriks bisa kehilangan
-                | dokumennya tanpa sebab yang kelihatan di layar mana pun.
+                | Siapa yang boleh menyetujui ditentukan ALUR PERSETUJUAN
+                | (tabel *_approvals yang dibekukan saat pengajuan), bukan
+                | izin. Izinnya dihapus 17 Desember 2026 lewat migrasi
+                | 2026_12_17_180000 karena ia menuntut syarat kedua yang
+                | membuat alur yang sudah benar tetap diam: badge sidebar dan
+                | saringan "menunggu approval saya" membaca rantai, sementara
+                | tombolnya membaca izin -- dua jawaban untuk satu pertanyaan.
+                |
+                | Modul ber-approval BERIKUTNYA jangan mendaftarkannya lagi.
                 */
-                'approve' => [
-                    'Approve Other Payment',
-                    'Menyetujui atau menolak Other Payment pada tahap approval yang sedang menunggu orang ini.',
-                    false,
-                ],
 
                 'cancel' => [
                     'Cancel Other Payment',
@@ -240,15 +239,18 @@ class ModuleRegistrySeeder extends Seeder
                 ],
 
                 /*
-                | Tidak butuh scope, sama seperti Other Payment: siapa yang
-                | boleh menyetujui dokumen MANA ditentukan matriks approval,
-                | bukan cakupan izin.
+                | TIDAK ADA permission 'approve', dan itu disengaja.
+                |
+                | Siapa yang boleh menyetujui ditentukan ALUR PERSETUJUAN
+                | (tabel *_approvals yang dibekukan saat pengajuan), bukan
+                | izin. Izinnya dihapus 17 Desember 2026 lewat migrasi
+                | 2026_12_17_180000 karena ia menuntut syarat kedua yang
+                | membuat alur yang sudah benar tetap diam: badge sidebar dan
+                | saringan "menunggu approval saya" membaca rantai, sementara
+                | tombolnya membaca izin -- dua jawaban untuk satu pertanyaan.
+                |
+                | Modul ber-approval BERIKUTNYA jangan mendaftarkannya lagi.
                 */
-                'approve' => [
-                    'Approve Journal Voucher',
-                    'Menyetujui atau menolak Journal Voucher pada tahap approval yang sedang menunggu orang ini.',
-                    false,
-                ],
 
                 'cancel' => [
                     'Cancel Journal Voucher',

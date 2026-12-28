@@ -74,6 +74,13 @@ return [
         'failed' => 'Failed to cancel the cash advance.',
     ],
 
+    'finance_reject' => [
+        'forbidden' => 'You do not have access to reject a cash advance at the finance stage.',
+        'wrong_status' => 'Only approved cash advances that have not been disbursed can be rejected at the finance stage.',
+        'success' => 'Cash advance rejected successfully.',
+        'failed' => 'The rejection could not be processed.',
+    ],
+
     'receive' => [
         'forbidden' => 'You do not have access to receive a cash advance.',
         'only_approved' => 'Only approved cash advances can be marked as received.',

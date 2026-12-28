@@ -38,6 +38,7 @@ import {
   type ModuleAbilities,
 } from '@/types/abilities'
 import { usePermissionStore } from '@/stores/permission'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 
 interface ApprovalHistoryItem {
   id?: number
@@ -2475,7 +2476,8 @@ onBeforeUnmount(() => {
         <VRow class="pr-filter-grid">
           <VCol
             cols="12"
-            md="4"
+            md="6"
+            xl="4"
           >
             <VTextField
               v-model="searchQuery"
@@ -2489,34 +2491,39 @@ onBeforeUnmount(() => {
           </VCol>
 
           <VCol
-            cols="12"
-            md="4"
+            cols="6"
+            md="3"
+            xl="2"
           >
             <AppDateTimePicker
               v-model="tanggalMulai"
               :label="t('purchaseRequest.list.filters.startDate')"
               density="compact"
               clearable
+              hide-details
               :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             />
           </VCol>
 
           <VCol
-            cols="12"
-            md="4"
+            cols="6"
+            md="3"
+            xl="2"
           >
             <AppDateTimePicker
               v-model="tanggalSelesai"
               :label="t('purchaseRequest.list.filters.endDate')"
               density="compact"
               clearable
+              hide-details
               :config="{ dateFormat: 'Y-m-d', position: 'below' }"
             />
           </VCol>
 
           <VCol
             cols="12"
-            md="3"
+            sm="6"
+            xl="2"
           >
             <VSelect
               v-model="selectedStatus"
@@ -2532,7 +2539,8 @@ onBeforeUnmount(() => {
 
           <VCol
             cols="12"
-            md="3"
+            sm="6"
+            xl="2"
           >
             <VSelect
               v-model="selectedStatusPO"
@@ -2658,19 +2666,32 @@ onBeforeUnmount(() => {
 
       <VDivider />
 
-      <VTable class="text-no-wrap">
+      <!--
+        Enam kolom berlebar tetap dengan tinggi baris seragam -- lihat
+        resources/styles/_daftar-tabel.scss. Tanggal dan vendor menumpang di
+        bawah nomor PR, department di bawah cabang, status PO di bawah nomor
+        PO. Tidak ada kolom Aksi: tindakannya menempel pada nomor PR.
+      -->
+      <VTable class="dt-tabel">
+        <colgroup>
+          <col style="inline-size: 3.5rem;">
+          <col style="inline-size: 22%;">
+          <col style="inline-size: 20%;">
+          <col style="inline-size: 14%;">
+          <col>
+          <col style="inline-size: 20%;">
+        </colgroup>
+
         <thead>
           <tr>
             <th scope="col">{{ t('purchaseRequest.list.table.no') }}</th>
             <th scope="col">{{ t('purchaseRequest.list.table.nomorPr') }}</th>
-            <th scope="col">{{ t('purchaseRequest.list.table.tanggal') }}</th>
             <th scope="col">{{ t('purchaseRequest.list.table.cabang') }}</th>
-            <th scope="col">{{ t('purchaseRequest.list.table.department') }}</th>
             <th scope="col" class="text-end">{{ t('purchaseRequest.list.table.total') }}</th>
             <th scope="col">{{ t('purchaseRequest.list.table.statusApproval') }}</th>
             <th scope="col">
               <span class="d-inline-flex align-center gap-1">
-                {{ t('purchaseRequest.list.table.statusPo') }}
+                {{ t('purchaseRequest.list.table.nomorPo') }}
 
                 <VIcon
                   icon="tabler-info-circle"
@@ -2688,8 +2709,6 @@ onBeforeUnmount(() => {
                 </VTooltip>
               </span>
             </th>
-            <th scope="col">{{ t('purchaseRequest.list.table.nomorPo') }}</th>
-            <th scope="col" class="text-center" style="width: 5rem;">{{ t('purchaseRequest.list.table.actions') }}</th>
           </tr>
         </thead>
 
@@ -2702,245 +2721,272 @@ onBeforeUnmount(() => {
                 canApprovePurchaseRequest(v),
             }"
           >
-            <td class="text-medium-emphasis">
+            <td class="dt-no text-medium-emphasis">
               {{ ((currentPage - 1) * rowPerPage) + Number(index) + 1 }}
             </td>
-            <td>
+            <!--
+              Semua tindakan menempel pada nomor PR. Kolom Aksi di ujung kanan
+              dibuang (16 Des 2026): isinya menu yang sama, ditambah
+              "Kembalikan untuk revisi" yang kini ikut pindah ke sini.
+
+              Keterangan di bawah nomor: tanggal, lalu "Menunggu approval
+              Anda" bila baris ini menunggu pembukanya, atau nama vendor bila
+              tidak. Dulu chip di baris ketiga yang membuat barisnya lebih
+              tinggi dari tetangganya; warna latar barisnya tetap ada.
+            -->
+            <td class="dt-nomor">
               <VMenu location="bottom start">
                 <template #activator="{ props }">
-                  <div
+                  <button
                     v-bind="props"
-                    class="pr-number-action d-inline-flex flex-column gap-1"
+                    type="button"
+                    class="dt-nomor-aksi"
                   >
-                    <div class="d-flex align-center gap-1 font-weight-medium text-primary">
-                      <span>{{ v.nomor_pr || '-' }}</span>
-                      <VIcon
-                        icon="tabler-chevron-down"
-                        size="16"
-                      />
-                    </div>
+                    <TruncatedText :text="v.nomor_pr || '-'" />
 
-                    <!--
-                      Nama vendornya, di bawah nomornya.
-
-                      Hanya bila ada: yang kosong tidak perlu diumumkan, dan
-                      baris daftar yang padat tidak pantas diisi tanda hubung
-                      yang tidak mengatakan apa-apa.
-                    -->
-                    <div
-                      v-if="v.recommended_vendor?.nama_vendor"
-                      class="text-caption text-medium-emphasis"
-                    >
-                      {{ v.recommended_vendor?.nama_vendor }}
-                    </div>
-
-                    <VChip
-                      v-if="canApprovePurchaseRequest(v)"
-                      size="x-small"
-                      color="warning"
-                      variant="tonal"
-                      class="pr-approval-chip"
-                    >
-                      <VIcon
-                        icon="tabler-alert-circle"
-                        size="14"
-                        start
-                      />
-
-                      {{ t('purchaseRequest.list.menu.waitingMyApprovalBadge') }}
-                    </VChip>
-                  </div>
+                    <VIcon
+                      icon="tabler-chevron-down"
+                      size="16"
+                    />
+                  </button>
                 </template>
 
-                  <VList>
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openDetail(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-eye"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                <VList>
+                  <VListItem
+                    href="javascript:void(0)"
+                    @click="openDetail(v.public_id)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-eye"
+                        :size="20"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.viewDetail') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle>
+                      {{ t('purchaseRequest.list.menu.viewDetail') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openApprovalHistory(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-history"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                  <VListItem
+                    href="javascript:void(0)"
+                    @click="openApprovalHistory(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-history"
+                        :size="20"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.approvalHistory') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle>
+                      {{ t('purchaseRequest.list.menu.approvalHistory') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="
-                        String(v.status).toLowerCase() === 'approved'
-                        && String(v.status).toLowerCase() !== 'rejected'
-                      "
-                      href="javascript:void(0)"
-                      :disabled="printLoadingId === v.public_id"
-                      @click="openPrintLanguageDialog(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VProgressCircular
-                          v-if="printLoadingId === v.public_id"
-                          indeterminate
-                          size="18"
-                          width="2"
-                          class="me-3"
-                        />
+                  <VListItem
+                    v-if="
+                      String(v.status).toLowerCase() === 'approved'
+                      && String(v.status).toLowerCase() !== 'rejected'
+                    "
+                    href="javascript:void(0)"
+                    :disabled="printLoadingId === v.public_id"
+                    @click="openPrintLanguageDialog(v.public_id)"
+                  >
+                    <template #prepend>
+                      <VProgressCircular
+                        v-if="printLoadingId === v.public_id"
+                        indeterminate
+                        size="18"
+                        width="2"
+                        class="me-3"
+                      />
 
-                        <VIcon
-                          v-else
-                          icon="tabler-printer"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                      <VIcon
+                        v-else
+                        icon="tabler-printer"
+                        :size="20"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle>
-                        {{
-                          printLoadingId === v.public_id
-                            ? t('purchaseRequest.list.menu.printLoading')
-                            : t('purchaseRequest.list.menu.print')
-                        }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle>
+                      {{
+                        printLoadingId === v.public_id
+                          ? t('purchaseRequest.list.menu.printLoading')
+                          : t('purchaseRequest.list.menu.print')
+                      }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="canApprovePurchaseRequest(v)"
-                      href="javascript:void(0)"
-                      :disabled="approveLoading"
-                      @click="openApprovePurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-check"
-                          :size="20"
-                          class="me-3 text-success"
-                        />
-                      </template>
+                  <VListItem
+                    v-if="canApprovePurchaseRequest(v)"
+                    href="javascript:void(0)"
+                    :disabled="approveLoading"
+                    @click="openApprovePurchaseRequest(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-circle-check"
+                        :size="20"
+                        class="me-3 text-success"
+                      />
+                    </template>
 
-                      <VListItemTitle class="text-success">
-                        {{ t('purchaseRequest.list.menu.approve') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle class="text-success">
+                      {{ t('purchaseRequest.list.menu.approve') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="canApprovePurchaseRequest(v)"
-                      href="javascript:void(0)"
-                      :disabled="rejectLoading"
-                      @click="openRejectPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-close-circle-outline"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
+                  <VListItem
+                    v-if="canApprovePurchaseRequest(v)"
+                    href="javascript:void(0)"
+                    :disabled="rejectLoading"
+                    @click="openRejectPurchaseRequest(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="mdi-close-circle-outline"
+                        :size="20"
+                        color="error"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.menu.reject') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle class="text-error">
+                      {{ t('purchaseRequest.list.menu.reject') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="String(v.status).toUpperCase() === 'APPROVED' && String(v.status_po).toUpperCase() === 'OPEN' && canCancelPurchaseRequest"
-                      href="javascript:void(0)"
-                      @click="openCancelPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-ban"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
+                  <VListItem
+                    v-if="canApprovePurchaseRequest(v)"
+                    href="javascript:void(0)"
+                    :disabled="returnLoading"
+                    @click="openReturn(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="mdi-undo-variant"
+                        :size="20"
+                        color="warning"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.toast.cancelMenuLabel') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle class="text-warning">
+                      {{ t('common.revision.menuReturn') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="v.can_submit"
-                      href="javascript:void(0)"
-                      @click="openSubmitPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon icon="mdi-send-outline" :size="20" class="me-3" />
-                      </template>
+                  <VListItem
+                    v-if="String(v.status).toUpperCase() === 'APPROVED' && String(v.status_po).toUpperCase() === 'OPEN' && canCancelPurchaseRequest"
+                    href="javascript:void(0)"
+                    @click="openCancelPurchaseRequest(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-ban"
+                        :size="20"
+                        color="error"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle>{{ t('purchaseRequest.list.menu.submit') }}</VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle class="text-error">
+                      {{ t('purchaseRequest.list.toast.cancelMenuLabel') }}
+                    </VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="v.can_update"
-                      href="javascript:void(0)"
-                      @click="goToEdit(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-pencil-outline"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
+                  <VListItem
+                    v-if="v.can_submit"
+                    href="javascript:void(0)"
+                    @click="openSubmitPurchaseRequest(v)"
+                  >
+                    <template #prepend>
+                      <VIcon icon="mdi-send-outline" :size="20" class="me-3" />
+                    </template>
 
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.edit') }}
-                      </VListItemTitle>
-                    </VListItem>
+                    <VListItemTitle>{{ t('purchaseRequest.list.menu.submit') }}</VListItemTitle>
+                  </VListItem>
 
-                    <VListItem
-                      v-if="
-                        String(v.status).toLowerCase() === 'draft'
-                          && canDeletePurchaseRequest
-                      "
-                      href="javascript:void(0)"
-                      @click="openDelete(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-trash"
-                          :size="20"
-                          class="me-3 text-error"
-                        />
-                      </template>
+                  <VListItem
+                    v-if="v.can_update"
+                    href="javascript:void(0)"
+                    @click="goToEdit(v.public_id)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="mdi-pencil-outline"
+                        :size="20"
+                        class="me-3"
+                      />
+                    </template>
 
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.menu.delete') }}
-                      </VListItemTitle>
-                    </VListItem>
-                  </VList>
+                    <VListItemTitle>
+                      {{ t('purchaseRequest.list.menu.edit') }}
+                    </VListItemTitle>
+                  </VListItem>
+
+                  <VListItem
+                    v-if="
+                      String(v.status).toLowerCase() === 'draft'
+                        && canDeletePurchaseRequest
+                    "
+                    href="javascript:void(0)"
+                    @click="openDelete(v)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-trash"
+                        :size="20"
+                        class="me-3 text-error"
+                      />
+                    </template>
+
+                    <VListItemTitle class="text-error">
+                      {{ t('purchaseRequest.list.menu.delete') }}
+                    </VListItemTitle>
+                  </VListItem>
+                </VList>
               </VMenu>
+
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="[formatDate(v.tanggal_pr), canApprovePurchaseRequest(v)
+                  ? t('purchaseRequest.list.menu.waitingMyApprovalBadge')
+                  : v.recommended_vendor?.nama_vendor].filter(Boolean).join(' · ')"
+              >
+                {{ formatDate(v.tanggal_pr) }}<span
+                  v-if="canApprovePurchaseRequest(v)"
+                  class="text-warning font-weight-medium"
+                > · {{ t('purchaseRequest.list.menu.waitingMyApprovalBadge') }}</span><span
+                  v-else-if="v.recommended_vendor?.nama_vendor"
+                > · {{ v.recommended_vendor?.nama_vendor }}</span>
+              </TruncatedText>
             </td>
-            <td class="text-medium-emphasis">{{ formatDate(v.tanggal_pr) }}</td>
-            <td class="text-medium-emphasis">{{ v.cabang || '-' }}</td>
-            <td class="text-medium-emphasis">{{ v.department || '-' }}</td>
-            <td class="text-end font-weight-medium">
+            <!-- Cabang, dengan department sebagai keterangannya. -->
+            <td class="dt-lebar">
+              <TruncatedText
+                tag="div"
+                :text="v.cabang || '-'"
+              />
+
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="v.department || '-'"
+              />
+            </td>
+
+            <td class="dt-kanan font-weight-medium">
               Rp {{ formatNumberWithoutRp(v.total_amount || 0) }}
             </td>
-            <td>
-              <div class="d-flex flex-column align-start gap-1">
+
+            <td class="dt-status">
+              <div class="dt-deret">
                 <VChip
                   :color="getStatusColor(v.status)"
                   size="small"
@@ -2965,34 +3011,16 @@ onBeforeUnmount(() => {
                 </VChip>
               </div>
             </td>
-            <td>
-              <template v-if="v.status_po">
-                <VChip
-                  :color="getStatusPOColor(v.status_po)"
-                  size="small"
-                  class="text-capitalize"
-                >
-                  {{ formatStatusPO(v.status_po) }}
-                </VChip>
-              </template>
 
-              <span
-                v-else
-                class="text-medium-emphasis"
-              >
-                -
-              </span>
-            </td>
-            <td>
+            <!--
+              PO: nomor PO pertama, sisanya "+n" yang membuka daftar lengkap;
+              status PO turun jadi keterangan di bawahnya. Dulu dua kolom
+              (Status PO dan Nomor PO) yang hampir selalu dibaca bersama.
+            -->
+            <td class="dt-kiri">
               <template v-if="v.purchase_orders && v.purchase_orders.length">
                 <div class="d-flex align-center gap-1">
-                  <VChip
-                    :color="getPoLinkStatusColor(v.purchase_orders[0].status)"
-                    size="small"
-                    variant="tonal"
-                  >
-                    {{ v.purchase_orders[0].nomor_po || '-' }}
-                  </VChip>
+                  <TruncatedText :text="v.purchase_orders[0].nomor_po || '-'" />
 
                   <VMenu
                     v-if="v.purchase_orders.length > 1"
@@ -3001,7 +3029,7 @@ onBeforeUnmount(() => {
                     <template #activator="{ props }">
                       <VChip
                         v-bind="props"
-                        size="small"
+                        size="x-small"
                         variant="tonal"
                         color="secondary"
                         style="cursor: pointer;"
@@ -3038,231 +3066,21 @@ onBeforeUnmount(() => {
               <span
                 v-else
                 class="text-medium-emphasis"
-              >
-                -
-              </span>
-            </td>
-            <td class="text-center" style="width: 5rem;">
-              <VBtn
-                size="x-small"
-                color="default"
-                variant="plain"
-                icon
-              >
-                <VIcon
-                  size="24"
-                  icon="mdi-dots-vertical"
-                />
+              >-</span>
 
-                <VMenu activator="parent" location="bottom end">
-                  <VList>
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openDetail(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-eye"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.viewDetail') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      href="javascript:void(0)"
-                      @click="openApprovalHistory(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-history"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.approvalHistory') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(v.status).toLowerCase() === 'approved'
-                        && String(v.status).toLowerCase() !== 'rejected'
-                      "
-                      href="javascript:void(0)"
-                      :disabled="printLoadingId === v.public_id"
-                      @click="openPrintLanguageDialog(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VProgressCircular
-                          v-if="printLoadingId === v.public_id"
-                          indeterminate
-                          size="18"
-                          width="2"
-                          class="me-3"
-                        />
-
-                        <VIcon
-                          v-else
-                          icon="tabler-printer"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        {{
-                          printLoadingId === v.public_id
-                            ? t('purchaseRequest.list.menu.printLoading')
-                            : t('purchaseRequest.list.menu.print')
-                        }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="canApprovePurchaseRequest(v)"
-                      href="javascript:void(0)"
-                      :disabled="approveLoading"
-                      @click="openApprovePurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-circle-check"
-                          :size="20"
-                          class="me-3 text-success"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-success">
-                        {{ t('purchaseRequest.list.menu.approve') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="canApprovePurchaseRequest(v)"
-                      href="javascript:void(0)"
-                      :disabled="rejectLoading"
-                      @click="openRejectPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-close-circle-outline"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.menu.reject') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="canApprovePurchaseRequest(v)"
-                      href="javascript:void(0)"
-                      :disabled="returnLoading"
-                      @click="openReturn(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-undo-variant"
-                          :size="20"
-                          color="warning"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-warning">
-                        {{ t('common.revision.menuReturn') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="String(v.status).toUpperCase() === 'APPROVED' && String(v.status_po).toUpperCase() === 'OPEN' && canCancelPurchaseRequest"
-                      href="javascript:void(0)"
-                      @click="openCancelPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-ban"
-                          :size="20"
-                          color="error"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.toast.cancelMenuLabel') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="v.can_submit"
-                      href="javascript:void(0)"
-                      @click="openSubmitPurchaseRequest(v)"
-                    >
-                      <template #prepend>
-                        <VIcon icon="mdi-send-outline" :size="20" class="me-3" />
-                      </template>
-
-                      <VListItemTitle>{{ t('purchaseRequest.list.menu.submit') }}</VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="v.can_update"
-                      href="javascript:void(0)"
-                      @click="goToEdit(v.public_id)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="mdi-pencil-outline"
-                          :size="20"
-                          class="me-3"
-                        />
-                      </template>
-
-                      <VListItemTitle>
-                        {{ t('purchaseRequest.list.menu.edit') }}
-                      </VListItemTitle>
-                    </VListItem>
-
-                    <VListItem
-                      v-if="
-                        String(v.status).toLowerCase() === 'draft'
-                          && canDeletePurchaseRequest
-                      "
-                      href="javascript:void(0)"
-                      @click="openDelete(v)"
-                    >
-                      <template #prepend>
-                        <VIcon
-                          icon="tabler-trash"
-                          :size="20"
-                          class="me-3 text-error"
-                        />
-                      </template>
-
-                      <VListItemTitle class="text-error">
-                        {{ t('purchaseRequest.list.menu.delete') }}
-                      </VListItemTitle>
-                    </VListItem>
-                  </VList>
-                </VMenu>
-              </VBtn>
+              <TruncatedText
+                v-if="v.status_po"
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="formatStatusPO(v.status_po)"
+              />
             </td>
           </tr>
         </tbody>
 
         <tfoot v-show="!rows.length && !loading">
           <tr>
-            <td colspan="9" class="text-center">
+            <td colspan="6" class="text-center">
               {{ t('purchaseRequest.list.toast.noDataAvailable') }}
             </td>
           </tr>
@@ -3390,6 +3208,7 @@ onBeforeUnmount(() => {
 
     <VDialog
       v-model="detailDialog"
+      :fullscreen="$vuetify.display.xs"
       max-width="1250"
       persistent
       scrollable
@@ -3897,102 +3716,134 @@ onBeforeUnmount(() => {
                   </VChip>
                 </div>
 
-                <div class="detail-item-table-wrapper">
-                  <VTable class="detail-item-table">
-                    <thead>
-                      <tr>
-                        <th class="text-center col-no">{{ t('common.itemTable.no') }}</th>
-                        <th class="col-item">{{ t('common.itemTable.namaItem') }}</th>
-                        <th class="col-note">{{ t('common.itemTable.keterangan') }}</th>
-                        <th class="text-center col-unit">{{ t('common.itemTable.satuan') }}</th>
-                        <th class="text-center col-qty">{{ t('common.itemTable.qty') }}</th>
-                        <th class="text-center col-qty">{{ t('common.itemTable.qtyPo') }}</th>
-                        <th class="text-center col-outstanding">{{ t('common.itemTable.outstanding') }}</th>
-                        <th class="text-end col-money">{{ t('common.itemTable.hargaUnit') }}</th>
-                        <th class="text-end col-money">{{ t('purchaseRequest.detail.subtotalPr') }}</th>
-                      </tr>
-                    </thead>
+                <VTable class="rt-tabel">
+                  <colgroup>
+                    <col style="inline-size: 3.5rem;">
+                    <col>
+                    <col style="inline-size: 9%;">
+                    <col style="inline-size: 9%;">
+                    <col style="inline-size: 12%;">
+                    <col style="inline-size: 13%;">
+                    <col style="inline-size: 14%;">
+                  </colgroup>
 
-                    <tbody>
-                      <tr
-                        v-for="(item, itemIndex) in detailPurchaseRequest.items || []"
-                        :key="item.id || itemIndex"
-                      >
-                        <td class="text-center col-no">{{ Number(itemIndex) + 1 }}</td>
+                  <thead>
+                    <tr>
+                      <th class="rt-no">
+                        {{ t('common.itemTable.no') }}
+                      </th>
+                      <th>{{ t('common.itemTable.namaItem') }}</th>
+                      <th class="text-end">
+                        {{ t('common.itemTable.qty') }}
+                      </th>
+                      <th class="text-end">
+                        {{ t('common.itemTable.qtyPo') }}
+                      </th>
+                      <th class="text-end">
+                        {{ t('common.itemTable.outstanding') }}
+                      </th>
+                      <th class="text-end">
+                        {{ t('common.itemTable.hargaUnit') }}
+                      </th>
+                      <th class="text-end">
+                        {{ t('purchaseRequest.detail.subtotalPr') }}
+                      </th>
+                    </tr>
+                  </thead>
 
-                        <td class="col-item">
-                          <div class="item-title">
-                            {{ toTitleCase(item.nama_item) || '-' }}
-                          </div>
+                  <tbody>
+                    <tr
+                      v-for="(item, itemIndex) in detailPurchaseRequest.items || []"
+                      :key="item.id || itemIndex"
+                    >
+                      <td class="rt-no">
+                        {{ Number(itemIndex) + 1 }}
+                      </td>
 
-                          <!--
-                            Material group ditampilkan di bawah nama item.
-                            Item lama yang belum punya grup tidak menampilkan
-                            apa pun, bukan tanda hubung, agar tidak berisik.
-                          -->
-                          <VChip
-                            v-if="item.material_group?.name && item.material_group.name !== '-'"
-                            size="x-small"
-                            color="primary"
-                            variant="tonal"
-                            class="mt-1"
-                          >
-                            <VIcon
-                              icon="tabler-category"
-                              size="12"
-                              start
-                            />
-                            {{ item.material_group.name }}
-                          </VChip>
+                      <!--
+                        Satuan, material group, spesifikasi, dan keterangan turun ke bawah
+                        nama item supaya tabelnya muat di dialog tanpa digulir ke kanan.
+                        Item lama yang belum punya grup tidak menampilkan apa pun.
+                      -->
+                      <td class="rt-judul">
+                        <div class="font-weight-medium">
+                          {{ toTitleCase(item.nama_item) || '-' }}
+                        </div>
 
-                          <div
-                            v-if="item.spesifikasi"
-                            class="item-subtitle"
-                          >
-                            {{ item.spesifikasi }}
-                          </div>
-                        </td>
-
-                        <td class="col-note">
-                          <div class="text-wrap-cell text-pre-line">
-                            {{ item.keterangan || '-' }}
-                          </div>
-                        </td>
-
-                        <td class="text-center col-unit">
-                          <VChip size="x-small" variant="tonal" color="secondary">
-                            {{ item.satuan?.nama || '-' }}
-                          </VChip>
-                        </td>
-
-                        <td class="text-center col-qty">{{ formatDecimalQty(item.qty) }}</td>
-                        <td class="text-center col-qty">{{ formatDecimalQty(item.qty_po) }}</td>
-
-                        <td class="text-center col-outstanding">
-                          <VChip
-                            size="default"
-                            :color="Number(item.qty_outstanding || 0) > 0 ? 'warning' : 'success'"
-                            variant="tonal"
-                          >
-                            {{ formatDecimalQty(item.qty_outstanding) }}
-                          </VChip>
-                        </td>
-
-                        <td class="text-end col-money">{{ formatNumberWithoutRp(item.harga_unit) }}</td>
-                        <td class="text-end col-money font-weight-bold">{{ formatNumberWithoutRp(item.subtotal) }}</td>
-                      </tr>
-
-                      <tr v-if="!detailPurchaseRequest.items?.length">
-                        <td
-                          colspan="11"
-                          class="text-center text-medium-emphasis py-6"
+                        <div
+                          v-if="item.material_group?.name && item.material_group.name !== '-'"
+                          class="text-caption text-medium-emphasis d-flex align-center gap-1"
                         >
-                          {{ t('purchaseRequest.detail.noItems') }}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </VTable>
-                </div>
+                          <VIcon
+                            icon="tabler-category"
+                            size="12"
+                          />
+                          {{ item.material_group.name }}
+                        </div>
+
+                        <div
+                          v-if="item.spesifikasi"
+                          class="text-caption text-medium-emphasis"
+                        >
+                          {{ item.spesifikasi }}
+                        </div>
+
+                        <div
+                          v-if="item.keterangan"
+                          class="text-caption text-pre-line"
+                        >
+                          {{ item.keterangan }}
+                        </div>
+                      </td>
+
+                      <td
+                        class="rt-angka"
+                        :data-label="t('common.itemTable.qty')"
+                      >
+                        {{ formatDecimalQty(item.qty) }}
+                        <span class="text-caption text-medium-emphasis">{{ item.satuan?.nama || '' }}</span>
+                      </td>
+
+                      <td
+                        class="rt-angka"
+                        :data-label="t('common.itemTable.qtyPo')"
+                      >
+                        {{ formatDecimalQty(item.qty_po) }}
+                      </td>
+
+                      <td
+                        class="rt-angka font-weight-medium"
+                        :class="Number(item.qty_outstanding || 0) > 0 ? 'text-warning' : 'text-success'"
+                        :data-label="t('common.itemTable.outstanding')"
+                      >
+                        {{ formatDecimalQty(item.qty_outstanding) }}
+                      </td>
+
+                      <td
+                        class="rt-angka"
+                        :data-label="t('common.itemTable.hargaUnit')"
+                      >
+                        {{ formatNumberWithoutRp(item.harga_unit) }}
+                      </td>
+
+                      <td
+                        class="rt-angka font-weight-bold"
+                        :data-label="t('purchaseRequest.detail.subtotalPr')"
+                      >
+                        {{ formatNumberWithoutRp(item.subtotal) }}
+                      </td>
+                    </tr>
+
+                    <tr
+                      v-if="!detailPurchaseRequest.items?.length"
+                      class="rt-kosong"
+                    >
+                      <td colspan="7">
+                        {{ t('purchaseRequest.detail.noItems') }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </VTable>
 
                 <VRow class="mt-4 align-stretch">
                   <VCol
@@ -4002,7 +3853,7 @@ onBeforeUnmount(() => {
                     class="order-1 order-md-2"
                   >
                     <VCard
-                      variant="tonal"
+                      variant="outlined"
                       class="summary-total-box h-100"
                     >
                       <VCardText class="py-3 px-4">
@@ -4063,7 +3914,7 @@ onBeforeUnmount(() => {
                     class="order-2 order-md-1"
                   >
                     <VCard
-                      variant="tonal"
+                      variant="outlined"
                       class="approval-simple-box h-100"
                     >
                       <VCardText class="py-3 px-4">
@@ -4434,7 +4285,7 @@ onBeforeUnmount(() => {
           <VTextarea
             v-model="rejectNotes"
             label="Catatan reject"
-            placeholder="Masukkan alasan reject jika diperlukan"
+            placeholder="Tuliskan alasan penolakan"
             rows="4"
             auto-grow
             clearable
@@ -4685,7 +4536,6 @@ onBeforeUnmount(() => {
     align-items: flex-start;
   }
 }
-
 </style>
 
 <style lang="scss" scoped>
@@ -4871,39 +4721,6 @@ onBeforeUnmount(() => {
   }
 }
 
-.summary-total-box {
-  min-width: 360px;
-  border-radius: 18px;
-}
-
-.summary-row {
-  display: flex;
-  justify-content: space-between;
-  gap: 24px;
-  margin-block: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.72);
-}
-
-.summary-row strong {
-  color: rgba(var(--v-theme-on-surface), 0.85);
-}
-
-.summary-row.outstanding {
-  font-weight: 700;
-}
-
-.summary-row.outstanding strong {
-  color: rgb(var(--v-theme-warning));
-}
-
-.summary-row.value-difference {
-  font-weight: 700;
-}
-
-.summary-row.value-difference strong {
-  font-weight: 800;
-}
-
 .pr-detail-header {
   display: flex;
   align-items: center;
@@ -4976,18 +4793,6 @@ onBeforeUnmount(() => {
   border-bottom: none;
 }
 
-.summary-total-box {
-  min-width: 320px;
-  border-radius: 18px;
-  background: linear-gradient(
-    135deg,
-    rgba(var(--v-theme-primary), 0.10),
-    rgba(var(--v-theme-primary), 0.03)
-  );
-  border: 1px solid rgba(var(--v-theme-primary), 0.08);
-  box-shadow: 0 8px 20px rgba(0,0,0,.04);
-}
-
 .summary-table {
   width: 100%;
   border-collapse: collapse;
@@ -5034,7 +4839,6 @@ onBeforeUnmount(() => {
   }
 }
 
-
 .vendor-recommendation-box {
   padding: 12px;
   border: 1px solid rgba(var(--v-theme-success), 0.18);
@@ -5075,14 +4879,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   line-height: 1.35;
   word-break: break-word;
-}
-
-.summary-row.grand-total {
-  font-weight: 800;
-}
-
-.summary-row.grand-total strong {
-  color: rgb(var(--v-theme-primary));
 }
 
 @media (max-width: 600px) {
@@ -5203,86 +4999,6 @@ onBeforeUnmount(() => {
   padding: 16px 24px;
 }
 
-.approval-simple-box {
-  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  background: linear-gradient(
-    135deg,
-    rgba(var(--v-theme-primary), 0.08),
-    rgba(var(--v-theme-surface), 0.96)
-  );
-}
-
-.approval-simple-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 190px;
-  overflow-y: auto;
-  padding-right: 4px;
-}
-
-.approval-simple-item {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 10px;
-  border-radius: 14px;
-  background: rgba(var(--v-theme-surface), 0.78);
-  border: 1px solid rgba(var(--v-border-color), 0.55);
-}
-
-.approval-step-circle {
-  width: 26px;
-  height: 26px;
-  min-width: 26px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--v-theme-primary), 0.14);
-  color: rgb(var(--v-theme-primary));
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.approval-simple-content {
-  min-width: 0;
-  flex: 1;
-}
-
-.approval-simple-title {
-  font-size: 13px;
-  color: rgba(var(--v-theme-on-surface), 0.86);
-}
-
-.approval-simple-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 10px;
-  margin-top: 6px;
-  color: rgba(var(--v-theme-on-surface), 0.62);
-  font-size: 12px;
-}
-
-.approval-simple-meta span {
-  display: inline-flex;
-  align-items: center;
-  min-width: 0;
-}
-
-.approval-simple-notes {
-  margin-top: 6px;
-  font-size: 12px;
-  color: rgba(var(--v-theme-on-surface), 0.68);
-  white-space: pre-line;
-}
-
-@media (max-width: 960px) {
-  .approval-simple-list {
-    max-height: none;
-  }
-}
-
 .pr-filter-card {
   border-radius: 5px;
 }
@@ -5333,4 +5049,144 @@ onBeforeUnmount(() => {
   }
 }
 
+/*
+|--------------------------------------------------------------------------
+| Dialog detail: riwayat approval dan ringkasan nilai
+|--------------------------------------------------------------------------
+| Dulu dua kartu berlatar ungu bergradien dengan bayangan, dan setiap tahap
+| approval berupa kartu bergaris di dalamnya (kartu di dalam kartu). Kini
+| keduanya panel bergaris tepi biasa; tahap approval berupa garis waktu
+| tipis; ringkasan nilai berupa buku kecil rata kanan, angkanya tabular, dan
+| Grand Total ditonjolkan lewat ukuran -- bukan warna. Satu-satunya angka
+| berwarna adalah sisa yang masih menuntut tindakan.
+*/
+.summary-total-box,
+.approval-simple-box {
+  border-radius: 6px;
+}
+
+.summary-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 24px;
+  margin-block: 4px;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.875rem;
+}
+
+.summary-row strong {
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-variant-numeric: tabular-nums;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.summary-row.grand-total {
+  align-items: baseline;
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-weight: 600;
+}
+
+.summary-row.grand-total strong {
+  font-size: 1.125rem;
+  font-weight: 700;
+}
+
+.summary-row.outstanding {
+  font-weight: 600;
+}
+
+.summary-row.outstanding strong {
+  color: rgb(var(--v-theme-warning));
+  font-weight: 700;
+}
+
+.summary-row.value-difference strong {
+  font-weight: 700;
+}
+
+.approval-simple-list {
+  display: flex;
+  flex-direction: column;
+  max-block-size: 240px;
+  overflow-y: auto;
+}
+
+/* Satu tahap = satu titik di garis waktu; garisnya menyambung ke tahap berikut. */
+.approval-simple-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding-block-end: 14px;
+}
+
+.approval-simple-item:last-child {
+  padding-block-end: 0;
+}
+
+.approval-simple-item:not(:last-child)::after {
+  position: absolute;
+  background: rgba(var(--v-border-color), var(--v-border-opacity));
+  content: "";
+  inline-size: 1px;
+  inset-block: 28px 2px;
+  inset-inline-start: 12px;
+}
+
+.approval-step-circle {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 50%;
+  block-size: 25px;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.75rem;
+  font-weight: 600;
+  inline-size: 25px;
+}
+
+.approval-simple-content {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.approval-simple-title {
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-size: 0.875rem;
+}
+
+.approval-simple-meta {
+  display: flex;
+  flex-wrap: wrap;
+  margin-block-start: 2px;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  font-size: 0.8125rem;
+  gap: 4px 12px;
+}
+
+.approval-simple-meta span {
+  display: inline-flex;
+  align-items: center;
+  min-inline-size: 0;
+}
+
+.approval-simple-notes {
+  padding-block: 6px;
+  padding-inline: 10px;
+  border-radius: 4px;
+  margin-block-start: 6px;
+  background: rgba(var(--v-theme-on-surface), 0.04);
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
+  font-size: 0.8125rem;
+  white-space: pre-line;
+}
+
+@media (max-width: 959.98px) {
+  .approval-simple-list {
+    max-block-size: none;
+  }
+}
 </style>

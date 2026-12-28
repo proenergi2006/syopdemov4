@@ -1,0 +1,170 @@
+/*
+|--------------------------------------------------------------------------
+| Tabel di dalam dialog detail: pas selebar dialog, kartu berlabel di ponsel
+|--------------------------------------------------------------------------
+|
+| Dipakai tabel item dan lampiran di dialog detail PR, PO, Goods Receipt, dan
+| Goods Return (16 Des 2026).
+|
+| Bedanya dengan tabel daftar (_daftar-tabel.scss): tabel daftar dipindai,
+| jadi barisnya dipaksa seragam dan teks panjang dipotong. Tabel di dialog
+| detail DIBACA -- nama item, spesifikasi, dan catatannya justru isi yang
+| dicari orang, dan di ponsel tidak ada kursor untuk membuka tooltip. Maka di
+| sini teks boleh membungkus; yang dijaga hanya lebarnya: table-layout fixed
+| dengan <colgroup>, sehingga tabel tidak pernah lebih lebar dari dialognya.
+|
+| Pemakaian:
+|
+|   <VTable class="rt-tabel">
+|     <colgroup><col style="inline-size: 3rem"> <col> <col style="inline-size: 10%"> …</colgroup>
+|     <thead>…</thead>
+|     <tbody>
+|       <tr>
+|         <td class="rt-no">1</td>
+|         <td class="rt-judul">nama item + keterangan kecil di bawahnya</td>
+|         <td class="rt-angka" data-label="Qty PO">10</td>
+|         <td class="rt-aksi" data-label="…">tombol</td>
+|       </tr>
+|       <tr class="rt-kosong"><td colspan="…">Belum ada item.</td></tr>
+|
+| Di bawah 960px kepala tabel disembunyikan dan setiap baris menjadi kartu:
+| nomor dan judul di atas, lalu setiap kolom lain satu baris "label ... isi",
+| labelnya diambil dari data-label. Tanpa label itu angka-angka di ponsel
+| tidak bisa dibedakan satu sama lain.
+*/
+
+.rt-tabel {
+  border: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+}
+
+.rt-tabel.v-table > .v-table__wrapper > table {
+  table-layout: fixed;
+}
+
+/*
+| Kepala kolom boleh turun baris, tapi hanya di antara kata -- tidak pernah
+| mematahkan satu kata ("Outstandin/g", "N/o"). Lebar kolom di colgroup
+| disetel supaya kata terpanjang tiap kepala muat.
+*/
+.rt-tabel.v-table > .v-table__wrapper > table > thead > tr > th {
+  line-height: 1.3;
+  hyphens: none;
+  overflow-wrap: normal;
+  padding-block: 8px;
+  white-space: normal;
+  word-break: keep-all;
+}
+
+/* Bantalan sisi sedikit dirapatkan: kolom angkanya sempit. */
+.rt-tabel.v-table > .v-table__wrapper > table > thead > tr > th,
+.rt-tabel.v-table > .v-table__wrapper > table > tbody > tr > td {
+  padding-inline: 12px;
+}
+
+.rt-tabel.v-table > .v-table__wrapper > table > thead > tr > th.rt-no,
+.rt-tabel.v-table > .v-table__wrapper > table > tbody > tr > td.rt-no {
+  padding-inline: 16px 4px;
+  white-space: nowrap;
+}
+
+.rt-tabel.v-table > .v-table__wrapper > table > tbody > tr > td {
+  block-size: auto;
+  padding-block: 10px;
+  vertical-align: top;
+}
+
+.rt-tabel .rt-no {
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+}
+
+.rt-tabel .rt-judul {
+  overflow-wrap: anywhere;
+}
+
+.rt-tabel .rt-angka {
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+  white-space: nowrap;
+}
+
+.rt-tabel .rt-aksi {
+  text-align: center;
+}
+
+.rt-tabel .rt-kosong > td {
+  padding-block: 24px;
+  color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+  text-align: center;
+}
+
+@media (max-width: 959.98px) {
+  .rt-tabel.v-table > .v-table__wrapper > table {
+    table-layout: auto;
+  }
+
+  .rt-tabel.v-table > .v-table__wrapper > table > colgroup,
+  .rt-tabel.v-table > .v-table__wrapper > table > thead {
+    display: none;
+  }
+
+  .rt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.rt-kosong) {
+    display: grid;
+    gap: 4px 8px;
+    grid-template-columns: auto minmax(0, 1fr);
+    padding-block: 12px;
+    padding-inline: 16px;
+  }
+
+  .rt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.rt-kosong):not(:last-child) {
+    border-block-end: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
+
+  .rt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.rt-kosong) > td {
+    display: block;
+    min-inline-size: 0;
+    padding: 0;
+    block-size: auto;
+    border-block-end: none;
+  }
+
+  .rt-tabel .rt-no {
+    grid-column: 1;
+  }
+
+  .rt-tabel .rt-no::after {
+    content: ".";
+  }
+
+  .rt-tabel .rt-judul {
+    margin-block-end: 4px;
+    grid-column: 2;
+  }
+
+  /* Kolom lain: satu baris "label ... isi", sejajar di bawah judul. */
+  .rt-tabel.v-table > .v-table__wrapper > table > tbody > tr:not(.rt-kosong) > td[data-label] {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    grid-column: 2;
+    text-align: end;
+  }
+
+  .rt-tabel td[data-label]::before {
+    flex: 0 0 auto;
+    color: rgba(var(--v-theme-on-surface), var(--v-medium-emphasis-opacity));
+    content: attr(data-label);
+    font-size: 0.8125rem;
+    font-weight: 400;
+    text-align: start;
+  }
+}
+
+/*
+| Kepala dialog detail GR dan Return. Dulu blok ungu pekat berteks putih;
+| kini setenang dialog PR dan PO -- hanya garis pemisah di bawahnya.
+*/
+.rincian-kepala {
+  border-block-end: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+}

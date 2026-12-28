@@ -75,6 +75,25 @@ class ApprovalFlowStep extends Model
     ];
 
     /*
+    | Pemohon dokumen sumbernya sendiri, dan approver_id tidak menunjuk
+    | siapa-siapa -- orangnya baru diketahui saat rantai dibekukan, karena ia
+    | berbeda dari dokumen ke dokumen.
+    |
+    | SENGAJA DI LUAR APPROVER_TYPES. Konstanta itu dipakai tiga generator
+    | lain (Perjalanan Dinas, Claim, Petty Cash) sebagai gerbang "tipe ini
+    | didukung". Memasukkannya ke sana membuat ketiganya MENERIMA step
+    | bertipe REQUESTER lalu mencoba memprosesnya sebagai USER dengan
+    | approver_id = 0 -- step tanpa penyetuju, dengan pesan yang tidak
+    | menyebut sebabnya. Dibiarkan di luar, ketiganya menolaknya di muka
+    | dengan kalimat yang menyebut tipe dan nama step-nya.
+    |
+    | Yang mendukungnya hanya modul yang MERANGKUM dokumen lain, sebab hanya
+    | di sana "pemohon" punya arti: pemohon dokumen sumbernya. Daftarnya di
+    | config('approval_flow.requester_approver_document_types').
+    */
+    public const APPROVER_TYPE_REQUESTER = 'REQUESTER';
+
+    /*
     |--------------------------------------------------------------------------
     | Approval Mode
     |--------------------------------------------------------------------------

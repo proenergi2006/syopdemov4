@@ -168,6 +168,29 @@ class ClaimModuleSeeder extends Seeder
                 'requires_scope' => false,
             ],
             /*
+            | Penolakan di meja Finance, DI LUAR approval flow.
+            |
+            | Berbeda dari penolakan approval: yang itu dikerjakan penyetuju
+            | yang namanya ada di rantai dokumen, pada saat gilirannya tiba.
+            | Yang ini dikerjakan PIC Finance setelah approval tuntas, ketika
+            | dokumennya sudah di mejanya dan uangnya belum berpindah.
+            |
+            | Dipisah dari cancel, bukan ditumpangkan padanya, karena hasil
+            | akhirnya berbeda bagi yang membacanya: dokumen yang DIBATALKAN
+            | ditarik kembali oleh pihak pemohon, yang DITOLAK tidak diterima
+            | oleh pihak yang memeriksanya. Keduanya menutup dokumen, tetapi
+            | hanya satu yang berarti "ada yang salah dengan pengajuan ini".
+            |
+            | Tanpa scope, sama seperti izin meja Finance lainnya: Finance
+            | melayani seluruh cabang dari satu meja.
+            */
+            [
+                'action' => 'finance_reject',
+                'name' => 'Finance Reject Claim',
+                'description' => 'Menolak Claim di tahap Finance, setelah approval tuntas dan sebelum uangnya berpindah. Dokumennya menjadi ditolak, sama seperti penolakan di tahap approval.',
+                'requires_scope' => false,
+            ],
+            /*
             | Export tidak memakai scope. Isi file sudah dibatasi visibility
             | permission view, jadi permission ini hanya menjawab boleh atau
             | tidaknya menarik data keluar sistem.

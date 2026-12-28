@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\BusinessTripController;
 use App\Http\Controllers\Controller;
 use App\Support\OtherPaymentDisbursementGuard;
 use App\Support\DocumentActionScope;
+use App\Support\DocumentChainGuard;
 use App\Support\LineAttachment;
 use App\Support\UserHomeAccess;
 use App\Services\FundRequest\CombinedPrintComposer;
@@ -139,6 +140,14 @@ class ClaimController extends Controller
                 */
                 'can_revise_amount' => $user->hasPermission('claim.revise_amount'),
                 'can_pay' => $user->hasPermission('claim.pay'),
+
+                /*
+                | Penolakan di meja Finance. Dipakai layar untuk menentukan
+                | perlu tidaknya kolom saringan dan tombolnya disiapkan sama
+                | sekali -- boleh tidaknya BARIS TERTENTU ditolak dijawab
+                | per baris, karena statusnya ikut menentukan.
+                */
+                'can_finance_reject' => $user->hasPermission('claim.finance_reject'),
             ];
 
             $query = Claim::query()
@@ -205,6 +214,25 @@ class ClaimController extends Controller
                 },
             ]);
 
+            /*
+            | Bahan bendera "tidak bisa dibatalkan karena ada Petty Cash di
+            | atasnya".
+            |
+            | withExists, bukan panggilan per baris: pertanyaannya menembak
+            | tabel penghubung, dan menanyakannya di dalam perulangan baris
+            | berarti satu query tambahan untuk setiap claim yang tampil.
+            |
+            | Status disaring DocumentChainGuard dengan kolom berkualifikasi --
+            | kueri ini melakukan join, dan 'status' tanpa nama tabel ambigu
+            | antara claims dan petty_cashes.
+            */
+            $query->withExists([
+                'pettyCashHolders as ditahan_petty_cash' => fn ($q) => DocumentChainGuard::scopeLive(
+                    $q,
+                    'petty_cashes.status',
+                ),
+            ]);
+
             $records = $query
                 ->orderByDesc('is_waiting_my_approval')
                 ->orderByDesc('claims.id')
@@ -234,6 +262,26 @@ class ClaimController extends Controller
                 );
 
             $canReceive = $user->hasPermission('claim.receive');
+            $canFinanceReject = $user->hasPermission('claim.finance_reject');
+
+            /*
+            | Claim yang sedang dipegang Other Payment yang masih hidup.
+            |
+            | SATU kueri untuk seluruh halaman, bukan satu per baris: penjaga
+            | rantainya menembak database setiap kali ditanya, dan daftar ini
+            | memuat sampai 100 baris sekaligus.
+            |
+            | Petty Cash tidak ikut di sini -- ia sudah dijawab withExists
+            | 'ditahan_petty_cash' di atas, yang memang sudah ada sebelum
+            | penolakan Finance lahir.
+            */
+            $ditahanVoucher = $canFinanceReject
+                ? collect(
+                    OtherPaymentDisbursementGuard::holdingSourceIds('CLAIM')
+                        ->whereIn('ops.source_id', $records->pluck('id')->all())
+                        ->pluck('source_id'),
+                )->map(fn ($id): int => (int) $id)->flip()
+                : collect();
 
             $records->through(
                 function (Claim $claim) use (
@@ -241,6 +289,8 @@ class ClaimController extends Controller
                     $approvalService,
                     $canSubmit,
                     $canReceive,
+                    $canFinanceReject,
+                    $ditahanVoucher,
                     $ambangPerCabang,
                 ): array {
                     $status = strtoupper(trim((string) $claim->status));
@@ -381,7 +431,26 @@ class ClaimController extends Controller
                                 'department' => 'department_id',
                                 'owner' => 'created_by',
                             ],
-                        ),
+                        ) && !$claim->ditahan_petty_cash,
+
+                        /*
+                        | Penentu tombol "Tolak" di meja Finance, DIHITUNG
+                        | PER BARIS -- syaratnya sama persis dengan yang
+                        | ditegakkan financeReject(), bukan aturan tiruan.
+                        |
+                        | Tanpa pemeriksaan rantai di sini, tombolnya muncul
+                        | pada dokumen yang sudah ditarik ke Petty Cash atau
+                        | Other Payment, dan yang menekannya baru tahu
+                        | setelah mengetik alasan penolakan.
+                        */
+                        'can_finance_reject' => $canFinanceReject
+                            && in_array(
+                                $status,
+                                [Claim::STATUS_APPROVED, Claim::STATUS_RECEIVED],
+                                true,
+                            )
+                            && !$claim->ditahan_petty_cash
+                            && !$ditahanVoucher->has((int) $claim->id),
 
                         'approval_id' => $currentApproval?->id,
                         'approval_step_order' => $currentApproval
@@ -2813,6 +2882,37 @@ class ClaimController extends Controller
                 ], 422);
             }
 
+            /*
+            | DOKUMEN TERATAS DULU
+            |
+            | Claim yang sudah masuk formulir Petty Cash tidak boleh
+            | dibatalkan dari sini. Petty Cash-nya sudah menghitung nominal
+            | claim ini ke dalam totalnya, dan totalnya itulah yang menahan
+            | plafon serta menentukan nominal pencairannya -- membatalkan
+            | claim-nya lebih dulu meninggalkan petty cash yang jumlahnya
+            | tidak lagi cocok dengan isinya, dan tidak ada satu pun layar yang
+            | menghitung ulang.
+            |
+            | Draft pun menahan: formulir petty cash yang belum diajukan sudah
+            | memegang claim ini, dan selama ia ada tidak ada petty cash lain
+            | yang bisa mengangkat claim yang sama.
+            */
+            $pettyCash = DocumentChainGuard::firstLive($claim->pettyCashHolders(), 'petty_cashes.status');
+
+            if ($pettyCash) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => DocumentChainGuard::message(
+                        __('document_chain.module.claim'),
+                        __('document_chain.module.petty_cash'),
+                        $pettyCash,
+                        'petty_cash_number',
+                    ),
+                ], 422);
+            }
+
             $claim->update([
                 'status' => Claim::STATUS_CANCELLED,
                 'cancelled_by' => $user->id,
@@ -2848,6 +2948,221 @@ class ClaimController extends Controller
                 'debug' => app()->environment('local') ? $e->getMessage() : null,
             ], 500);
         }
+    }
+
+
+    /*
+    |--------------------------------------------------------------------------
+    | Penolakan di meja Finance
+    |--------------------------------------------------------------------------
+    | Dokumen yang sudah lolos approval masih bisa ditolak -- oleh PIC Finance,
+    | bukan oleh penyetuju. Berada DI LUAR approval flow: yang berwenang adalah
+    | pemegang permission claim.finance_reject, dan rantai approval dokumennya
+    | sudah tuntas sebelum pintu ini terbuka.
+    |
+    | KENAPA PERLU, padahal sudah ada Batalkan.
+    |
+    | Keduanya menutup dokumen, tetapi berbunyi berbeda bagi yang membacanya
+    | kemudian: dokumen yang DIBATALKAN ditarik kembali oleh pihak pemohon,
+    | yang DITOLAK tidak diterima oleh pihak yang memeriksanya. Memaksa Finance
+    | memakai Batalkan menuliskan sejarah yang keliru di dokumen -- seolah
+    | pemohonnya sendiri yang berubah pikiran.
+    |
+    | JENDELANYA: APPROVED dan RECEIVED.
+    |
+    | Seluruh rentang saat dokumennya ada di meja Finance dan uangnya belum
+    | berpindah. Setelah PAID pintunya tertutup: yang sudah dibayarkan tidak
+    | ditolak, melainkan ditagih kembali -- dan itu bukan pekerjaan tombol.
+    |
+    | RANTAI APPROVAL TIDAK DISENTUH.
+    |
+    | Berbeda dari reject() yang membatalkan step-step yang masih menunggu,
+    | di sini tidak ada yang menunggu: approvalnya sudah selesai seluruhnya.
+    | Menandai baris-baris itu "dibatalkan" akan menghapus catatan bahwa
+    | approvalnya memang pernah terjadi, padahal justru itu yang menjelaskan
+    | kenapa dokumen ini sempat sampai ke meja Finance.
+    |--------------------------------------------------------------------------
+    */
+    public function financeReject(
+        string $publicId,
+        Request $request,
+        ClaimApprovalService $approvalService,
+        ClaimNotificationService $notificationService,
+        ClaimMailService $mailService,
+    ): JsonResponse {
+        $user = $request->user();
+
+        if (!$user || !$user->hasPermission('claim.finance_reject')) {
+            return response()->json([
+                'success' => false,
+                'message' => __('claim_messages.finance_reject.forbidden'),
+            ], 403);
+        }
+
+        /*
+        | Alasan WAJIB, tidak seperti penolakan approval yang boleh kosong.
+        |
+        | Penyetuju yang menolak berdiri di dalam alur yang pemohonnya ikuti;
+        | Finance berdiri di luarnya, dan dokumen yang sudah disetujui
+        | berjenjang lalu ditolak tanpa sepatah kata adalah keadaan yang tidak
+        | bisa ditelusuri siapa pun.
+        */
+        $validated = $request->validate([
+            'notes' => ['required', 'string', 'max:2000'],
+        ]);
+
+        DB::beginTransaction();
+
+        try {
+            $id = Crypt::decryptString($publicId);
+
+            $claim = Claim::query()
+                ->lockForUpdate()
+                ->findOrFail($id);
+
+            $status = strtoupper(trim((string) $claim->status));
+
+            if (!in_array($status, [Claim::STATUS_APPROVED, Claim::STATUS_RECEIVED], true)) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => __('claim_messages.finance_reject.wrong_status'),
+                ], 422);
+            }
+
+            /*
+            | DOKUMEN TERATAS DULU -- aturan yang sama dengan pembatalan.
+            |
+            | Claim yang sudah masuk formulir Petty Cash atau sudah diangkat
+            | Other Payment tidak ditolak dari sini. Dokumen atasnya sudah
+            | menghitung nominal claim ini ke dalam totalnya, dan tidak ada
+            | satu pun layar yang menghitung ulang bila claim-nya mati lebih
+            | dulu. Draft pun menahan: ia memegang claim ini, dan selama ia
+            | ada tidak ada dokumen lain yang bisa mengangkat claim yang sama.
+            */
+            $penahan = $this->penahanRantai($claim);
+
+            if ($penahan !== null) {
+                DB::rollBack();
+
+                return response()->json([
+                    'success' => false,
+                    'message' => $penahan,
+                ], 422);
+            }
+
+            $approvalService->markClaimRejected(
+                $claim,
+                $user,
+                $this->clean($validated['notes']),
+            );
+
+            DB::commit();
+
+            $claim->refresh();
+
+            /*
+            | Kabarnya sama persis dengan penolakan approval: yang membacanya
+            | pemohon, dan yang perlu ia ketahui sama -- dokumennya ditolak,
+            | oleh siapa, dengan alasan apa. Dari mana penolakannya datang
+            | adalah urusan dalam, bukan urusan orang yang menunggu uangnya.
+            */
+            try {
+                $notificationService->notifyRejected($claim, $user);
+
+                $mailService->sendRejected(
+                    $claim,
+                    $user,
+                    $validated['notes'],
+                );
+            } catch (\Throwable $notifyError) {
+                Log::error('[Claim] Notify finance reject gagal', [
+                    'claim_id' => $claim->id,
+                    'message' => $notifyError->getMessage(),
+                ]);
+            }
+
+            return response()->json([
+                'success' => true,
+                'message' => __('claim_messages.finance_reject.success'),
+                'data' => [
+                    'id' => $claim->id,
+                    'public_id' => $claim->encrypted_id,
+                    'claim_number' => $claim->claim_number,
+                    'status' => $claim->status,
+                ],
+            ], 200);
+        } catch (ValidationException $e) {
+            DB::rollBack();
+
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->first()
+                    ?? __('claim_messages.finance_reject.failed'),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Throwable $e) {
+            DB::rollBack();
+
+            Log::error('[Claim] Finance reject error', [
+                'public_id' => $publicId,
+                'user_id' => $user->id,
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('claim_messages.finance_reject.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
+    /**
+     * Kalimat penolakan bila ada dokumen atas yang masih berdiri -- null bila bebas.
+     *
+     * Dua rantai diperiksa berurutan karena claim bisa ditarik ke dua arah:
+     * ke Petty Cash (claim kecil) atau langsung ke Other Payment (claim
+     * besar). Yang pertama ditemukan yang disebut; menyebut keduanya sekaligus
+     * tidak menambah tindakan apa pun bagi yang membacanya, sebab ia tetap
+     * harus menutup yang satu dulu lalu mencoba lagi.
+     */
+    private function penahanRantai(Claim $claim): ?string
+    {
+        $pettyCash = DocumentChainGuard::firstLive(
+            $claim->pettyCashHolders(),
+            'petty_cashes.status',
+        );
+
+        if ($pettyCash) {
+            return DocumentChainGuard::message(
+                __('document_chain.module.claim'),
+                __('document_chain.module.petty_cash'),
+                $pettyCash,
+                'petty_cash_number',
+                'blocked_reject',
+            );
+        }
+
+        $voucher = DocumentChainGuard::firstLive(
+            OtherPaymentDisbursementGuard::vouchersHolding('CLAIM', (int) $claim->id),
+            'other_payments.status',
+        );
+
+        if ($voucher) {
+            return DocumentChainGuard::message(
+                __('document_chain.module.claim'),
+                __('document_chain.module.other_payment'),
+                $voucher,
+                'other_payment_number',
+                'blocked_reject',
+            );
+        }
+
+        return null;
     }
 
     /*
@@ -4660,6 +4975,7 @@ class ClaimController extends Controller
             'can_cancel' => false,
             'can_receive' => false,
             'can_pay' => false,
+            'can_finance_reject' => false,
         ];
     }
 }

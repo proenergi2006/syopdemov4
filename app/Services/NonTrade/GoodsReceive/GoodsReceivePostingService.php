@@ -8,6 +8,7 @@ use App\Models\GoodsReturnItem;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\User;
+use App\Support\DocumentChainGuard;
 use Exception;
 use Illuminate\Support\Facades\DB;
 
@@ -465,6 +466,41 @@ class GoodsReceivePostingService
 
             if ($gr->status !== 'POSTED') {
                 throw new Exception('Goods Receipt hanya dapat dibatalkan jika status sudah POSTED.');
+            }
+
+            /*
+            | DOKUMEN TERATAS DULU -- lihat App\Support\DocumentChainGuard.
+            |
+            | Goods Receipt yang sudah punya Goods Return di atasnya tidak boleh
+            | dibatalkan dari sini, dan di modul ini akibatnya bukan sekadar
+            | jejak yang menggantung melainkan angka yang salah.
+            |
+            | Posting retur SUDAH mengurangi qty_received PO sebesar qty yang
+            | dikembalikan. rollback() di bawah menguranginya lagi sebesar
+            | SELURUH qty penerimaan ini. Dua pengurangan untuk satu barang
+            | yang sama, dan selisihnya tidak muncul di layar mana pun --
+            | qty_received PO tinggal lebih kecil daripada yang sebenarnya, atau
+            | minus, dan PO-nya terbaca masih bisa menerima barang yang sudah
+            | habis.
+            |
+            | Draft retur pun menahan: ia sudah memegang item penerimaan ini,
+            | dan membatalkan penerimaannya meninggalkan retur yang menunjuk
+            | barang yang tidak pernah jadi masuk.
+            */
+            $retur = DocumentChainGuard::firstLive(
+                $gr->goodsReturns(),
+                'goods_returns.status',
+            );
+
+            if ($retur) {
+                throw new Exception(
+                    DocumentChainGuard::message(
+                        __('document_chain.module.goods_receive'),
+                        __('document_chain.module.goods_return'),
+                        $retur,
+                        'nomor_return',
+                    ),
+                );
             }
 
             $this->rollbackService->rollback($gr);

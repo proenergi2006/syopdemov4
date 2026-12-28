@@ -59,7 +59,7 @@
         "createTitle": "New Business Trip",
         "createSubtitle": "Name, department, and position are filled in automatically from your account.",
         "editTitle": "Edit Business Trip",
-        "editSubtitle": "The requester identity is not updated; it reflects the document as it was created.",
+        "editSubtitle": "The requester details stay as they were when the document was created.",
         "backButton": "Back",
         "saveButton": "Save",
         "identity": "Requester Identity",
@@ -182,7 +182,7 @@
             "confirm": "Yes, Cancel It",
             "success": "Business trip cancelled successfully.",
             "failed": "Failed to cancel the business trip.",
-            "notesHint": "State why it is being cancelled. The approver whose task disappears from their list will read this.",
+            "notesHint": "State why it is being cancelled. The approvers will read this, since the document disappears from their task list.",
             "notesLabel": "Cancellation reason"
         },
         "delete": {
@@ -231,7 +231,7 @@
             "subtitle": "Trip {number} · {employee}",
             "add": "Record Arrangement",
             "period": "Trip schedule: {period}",
-            "periodHint": "Dates outside the schedule are still allowed — an overnight stay before an early flight is normal.",
+            "periodHint": "Dates outside the schedule are still allowed, for example an overnight stay before an early flight.",
             "notApproved": "Arrangements can only be recorded once the trip is fully approved.",
             "tripCancelled": "This trip has been cancelled; its arrangements can no longer be changed.",
             "loadFailed": "Arrangements could not be loaded."
@@ -264,7 +264,7 @@
         "cancel": {
             "action": "Cancel",
             "title": "Cancel this {type} booking?",
-            "warning": "The booking is not deleted — it stays on record with its files as evidence, and the traveller will be notified of the cancellation.",
+            "warning": "The booking is not deleted. It stays on record with its files as evidence, and the traveller will be notified of the cancellation.",
             "notes": "Cancellation Reason",
             "notesHint": "The traveller reads this. Briefly explain why the booking fell through.",
             "notesRequired": "A cancellation reason is required.",

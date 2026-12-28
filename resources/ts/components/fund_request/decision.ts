@@ -57,7 +57,7 @@ export const DECISION_STYLE: Record<DecisionKind, { color: string; icon: string 
   reject: { color: 'error', icon: 'tabler-circle-x' },
   return: { color: 'warning', icon: 'mdi-undo-variant' },
   receive: { color: 'success', icon: 'tabler-cash-banknote' },
-  cancel: { color: 'warning', icon: 'tabler-ban' },
+  cancel: { color: 'error', icon: 'tabler-ban' },
 }
 
 /**

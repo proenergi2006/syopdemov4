@@ -10,7 +10,7 @@
   },
   "list": {
     "filtersTitle": "Journal Voucher",
-    "filtersSubtitle": "General journal entries for documents that are already approved. Only one type exists for now: Petty Cash Top Up.",
+    "filtersSubtitle": "Narrow down the journal voucher list to what you need.",
     "resetButton": "Reset",
     "search": "Search number or notes",
     "status": "Status",
@@ -40,7 +40,12 @@
     "menu": {
       "detail": "View Detail",
       "edit": "Edit",
-      "delete": "Delete"
+      "delete": "Delete",
+      "submit": "Submit",
+      "approve": "Approve",
+      "reject": "Reject",
+      "cancel": "Cancel document",
+      "print": "Print PDF"
     },
     "delete": {
       "confirmTitle": "Delete this Journal Voucher?",
@@ -49,6 +54,37 @@
       "loading": "Deleting Journal Voucher...",
       "success": "Journal Voucher deleted successfully.",
       "failed": "Failed to delete Journal Voucher."
+    },
+    "notNumbered": "Not numbered yet",
+    "onlyMyApproval": "Only those awaiting my approval",
+    "submit": {
+      "confirmTitle": "Submit this Journal Voucher?",
+      "confirmText": "{number} will go to its approvers and can no longer be changed unless it is returned for revision.",
+      "confirmButton": "Yes, submit",
+      "loading": "Submitting the voucher...",
+      "success": "Journal Voucher submitted.",
+      "failed": "The Journal Voucher could not be submitted."
+    },
+    "print": {
+      "loading": "Preparing the Journal Voucher printout...",
+      "popupBlocked": "The browser blocked the popup. Please allow popups for this site.",
+      "windowClosed": "The print window was closed.",
+      "urlFailed": "The print URL could not be created.",
+      "failed": "The Journal Voucher printout could not be opened.",
+      "dialogTitle": "Print Journal Voucher",
+      "langLabel": "Printout language",
+      "langId": "Bahasa Indonesia",
+      "langEn": "English",
+      "attachmentCount": "Document {document} has {count} evidence files.",
+      "attachmentInclude": "Merge the source document evidence into one PDF",
+      "attachmentPdfNotice": "Image evidence is added on the following pages, one image per page, labelled with the document it came from. PDF evidence cannot be merged, but its filename is listed on the last page so it can be opened separately.",
+      "confirm": "Print"
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Preparing the Journal Voucher Excel file...",
+      "success": "Journal Voucher data exported successfully.",
+      "failed": "The Journal Voucher export could not be processed."
     }
   },
   "create": {
@@ -61,7 +97,6 @@
       "branch": "Branch",
       "autoFilled": "Filled in automatically from your access scope.",
       "documentType": "Document Type",
-      "typeSingle": "Only one type exists for now, so there is nothing to choose.",
       "filterHint": "The next stage only offers documents that are fully approved and have never been journalised."
     },
     "step2": {
@@ -80,22 +115,24 @@
       "title": "Document Detail & Accounts",
       "subtitle": "Check the detail, then set the debit and credit accounts.",
       "waitingDocument": "Choose the document first.",
+      "loadingDetail": "Loading the document detail...",
       "sourceTitle": "Document detail",
       "journalTitle": "Journal accounts",
-      "accountsPending": "The account list is not connected to Accurate Online yet, so the account number and name are typed in by hand. Once the connection is available, these become pickers.",
-      "debitAccountNo": "Debit account no.",
-      "debitAccountName": "Debit account name",
-      "creditAccountNo": "Credit account no.",
-      "creditAccountName": "Credit account name",
       "debit": "Debit",
       "credit": "Credit",
       "amount": "Journal amount",
-      "amountHint": "Follows the source document's amount and cannot be changed."
+      "debitAccount": "Debit account",
+      "creditAccount": "Credit account",
+      "accountLoading": "Loading accounts...",
+      "accountEmpty": "No matching account.",
+      "accountLoadFailed": "The account list could not be loaded from Accurate Online.",
+      "accountReload": "Reload the account list",
+      "attachments": "Document evidence",
+      "attachmentsEmpty": "This document has no attached evidence."
     },
     "voucher": {
       "title": "Voucher Data",
       "number": "Journal Voucher No.",
-      "numberHint": "Typed in by hand, same as Other Payment.",
       "date": "Voucher date",
       "notes": "Notes",
       "required": "This field is required.",
@@ -109,7 +146,8 @@
       "saveFailed": "Failed to save Journal Voucher.",
       "updateConfirmTitle": "Save changes to this Journal Voucher?",
       "updateConfirmText": "Changes to {number} will be saved.",
-      "updated": "Journal Voucher changes saved successfully."
+      "updated": "Journal Voucher changes saved successfully.",
+      "accurateFailed": "The journal voucher was saved, but it has not reached Accurate Online. Open its edit page and save again to resend."
     }
   },
   "edit": {
@@ -143,7 +181,48 @@
     "approvedBy": "Fully approved",
     "rejectedBy": "Rejected",
     "cancelledBy": "Cancelled",
-    "close": "Close"
+    "close": "Close",
+    "branchName": "Branch name (Accurate)",
+    "approvalTitle": "Approval History",
+    "approvalEmpty": "No approval history yet. This voucher has not been submitted.",
+    "approvalResetByRevision": "The approval steps were rebuilt when this voucher was returned for revision. Approvals from the previous round are kept in the Revision History below, and new steps are created once the voucher is submitted again.",
+    "approve": {
+      "button": "Approve",
+      "dialogTitle": "Approve Journal Voucher {number}?",
+      "dialogSubtitle": "Make sure the debit account, the credit account and the journal amount are right before approving.",
+      "confirmButton": "Approve",
+      "notesLabel": "Notes (optional)",
+      "notesPlaceholder": "Add an approval note if needed",
+      "loading": "Saving the approval...",
+      "success": "Journal Voucher approved.",
+      "failed": "The Journal Voucher could not be approved."
+    },
+    "reject": {
+      "button": "Reject",
+      "dialogTitle": "Reject Journal Voucher {number}?",
+      "dialogSubtitle": "Rejecting stops the entire approval process for this voucher.",
+      "confirmButton": "Reject",
+      "notesLabel": "Reason for rejection",
+      "notesPlaceholder": "Explain the reason for rejection",
+      "notesRequired": "A reason for the rejection is required.",
+      "loading": "Saving the rejection...",
+      "success": "Journal Voucher rejected.",
+      "failed": "The Journal Voucher could not be rejected."
+    },
+    "cancel": {
+      "button": "Cancel document",
+      "dialogTitle": "Cancel Journal Voucher {number}?",
+      "dialogSubtitle": "Its journal will be removed from Accurate Online, but the document stays here together with the reason it was cancelled.",
+      "confirmButton": "Yes, cancel it",
+      "notesLabel": "Reason for cancellation",
+      "notesPlaceholder": "Explain the reason for cancellation",
+      "notesRequired": "A cancellation reason of at least 3 characters is required.",
+      "loading": "Cancelling the voucher...",
+      "success": "Journal Voucher cancelled.",
+      "failed": "The Journal Voucher could not be cancelled."
+    },
+    "attachments": "Source document evidence",
+    "attachmentProgress": "{sent} of {total} in Accurate"
   },
   "source": {
     "number": "Document no.",

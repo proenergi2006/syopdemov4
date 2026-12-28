@@ -334,24 +334,36 @@ class PettyCash extends Model
     |--------------------------------------------------------------------------
     | Baris rincian untuk Other Payment
     |--------------------------------------------------------------------------
-    | Other Payment mewajibkan tiap dokumen sumbernya punya baris yang bisa dipetakan ke
-    | satu akun Accurate -- itulah yang ditandatangani dan yang masuk
-    | pembukuan. FPU dan Claim sudah punya items(); petty cash tidak, sebab
-    | isinya bukan rincian yang diketik melainkan CLAIM-CLAIM yang dirangkum.
+    | Other Payment mewajibkan tiap dokumen sumbernya punya baris yang bisa
+    | dipetakan ke satu akun Accurate -- itulah yang ditandatangani dan yang
+    | masuk pembukuan. FPU dan Claim sudah punya items(); petty cash tidak,
+    | sebab isinya bukan rincian yang diketik melainkan CLAIM-CLAIM yang
+    | dirangkum.
     |
-    | SATU BARIS PER CLAIM, bukan per rincian di dalam claim.
+    | SATU BARIS PER ITEM CLAIM, berkelompok menurut claimnya (22 Des 2026).
     |
-    | Satu petty cash berisi beberapa claim, dan tiap claim bisa berisi
-    | beberapa baris. Membongkarnya sampai ke baris terdalam menghasilkan
-    | puluhan baris yang harus dipetakan akunnya satu per satu, padahal yang
-    | dibayar kas kecil memang per claim -- itulah satuan yang disetujui,
-    | yang punya nomor, dan yang dicari orang ketika pembukuannya diperiksa
-    | kembali.
+    | Sebelumnya satu baris per claim. Alasannya waktu itu: yang dibayar kas
+    | kecil memang per claim -- itulah satuan yang disetujui dan yang punya
+    | nomor. Yang terlewat: satu claim bisa memuat pengeluaran berkategori
+    | berbeda-beda, dan dirangkum jadi satu baris ketiganya terpaksa dibebankan
+    | ke SATU akun Accurate. Pembukuan yang keliru itu tidak menimbulkan galat
+    | apa pun; ia hanya salah diam-diam.
     |
-    | Nominalnya diambil dari PIVOT, bukan dari total claimnya. Keduanya
-    | biasanya sama, tetapi pivot-lah yang menjadi dasar pemotongan plafon --
-    | jadi pivot pula yang harus menjadi dasar pencairannya. Dua angka yang
-    | seharusnya sama tidak boleh dibaca dari dua tempat yang berbeda.
+    | Claimnya tidak hilang dari layar: tiap baris membawa group_* , dan layar
+    | menampilkannya sebagai kepala kelompok di atas item-itemnya.
+    |
+    | JALUR MUNDUR, dan kenapa ia harus ada.
+    |
+    | Nominal claim diambil dari PIVOT, bukan dari total claimnya -- pivot-lah
+    | yang menjadi dasar pemotongan plafon, jadi pivot pula yang menjadi dasar
+    | pencairannya. Pecahan per item hanya dipakai bila jumlah itemnya memang
+    | SAMA dengan pivot itu. Bila claimnya tidak punya item sama sekali, atau
+    | jumlahnya berbeda (claim lama yang pernah direvisi), claim itu kembali
+    | menjadi satu baris sebesar pivotnya.
+    |
+    | Tanpa penjaga itu, voucher bisa terbit dengan jumlah baris yang tidak
+    | sama dengan nominal dokumennya -- dan di Accurate selisihnya baru
+    | ketahuan saat tutup buku.
     |
     | Yang sudah DILEPAS tidak ikut: pasangan petty cash dan claim tidak
     | pernah dihapus, ia dilepas supaya jejaknya tetap ada. Claim yang sudah
@@ -368,62 +380,104 @@ class PettyCash extends Model
             'activeClaimLinks.claim.transactionCategories',
             'activeClaimLinks.claim.transactionCategory',
             'activeClaimLinks.claim.attachments',
+            'activeClaimLinks.claim.items.transactionCategory',
         ]);
 
         return $this->activeClaimLinks
             ->sortBy('id')
             ->values()
-            ->map(function (PettyCashClaim $pasangan): array {
+            ->flatMap(function (PettyCashClaim $pasangan): array {
                 $claim = $pasangan->claim;
 
                 $nomor = trim((string) ($claim->claim_number ?? ''));
                 $perihal = trim((string) ($claim->subject ?? ''));
+                $nilai = (float) $pasangan->amount;
 
-                return [
-                    /*
-                    | Penanda baris, dipakai mengelompokkan buktinya. Id
-                    | PASANGANNYA, bukan id claimnya: satu claim hanya boleh
-                    | menempel pada satu petty cash hidup, tetapi yang
-                    | menjadikan baris ini ada adalah pasangannya.
-                    */
-                    'key' => (int) $pasangan->id,
-
-                    'date' => $claim?->date,
-
-                    'description' => trim(
-                        $nomor . ($perihal !== '' ? ' - ' . $perihal : ''),
-                    ) ?: '-',
-
-                    /* Tidak berkuantitas, sama seperti baris Claim. */
-                    'qty' => null,
-                    'unit_price' => null,
-
-                    'amount' => (float) $pasangan->amount,
-
-                    'category' => $claim && method_exists($claim, 'transactionCategoryLabel')
-                        ? $claim->transactionCategoryLabel()
-                        : ($claim->transactionCategory->name ?? null),
-
-                    /*
-                    | Bukti pengeluaran claimnya, sebagai model -- registry
-                    | yang mengubahnya menjadi bentuk yang dibaca layar
-                    | maupun yang diunggah ke Accurate.
-                    |
-                    | Aturan penyaringnya SAMA PERSIS dengan yang dipakai
-                    | Other Payment bersumber Claim: hanya REQUEST, dan hanya yang
-                    | menempel pada sebuah baris rincian. Petty cash tidak
-                    | boleh melihat himpunan bukti yang berbeda dari yang
-                    | dilihat claim yang sama bila ia dicairkan sendirian.
-                    */
-                    'attachments' => $claim
-                        ? $claim->attachments
-                            ->filter(fn ($berkas): bool => (bool) ($berkas->claim_item_id ?? null))
-                            ->filter(fn ($berkas): bool => strtoupper(
-                                trim((string) $berkas->attachment_type),
-                            ) === ClaimAttachment::TYPE_REQUEST)
-                            ->values()
-                        : collect(),
+                /*
+                | Keterangan kelompok, dibawa setiap barisnya. Layar memakainya
+                | untuk kepala kelompok; pengirim ke Accurate mengabaikannya.
+                */
+                $kelompok = [
+                    'group_key' => (int) $pasangan->id,
+                    'group_number' => $nomor !== '' ? $nomor : null,
+                    'group_subject' => $perihal !== '' ? $perihal : null,
+                    'group_amount' => $nilai,
                 ];
+
+                /*
+                | Bukti claim yang menempel pada sebuah baris rincian, dan
+                | hanya jenis REQUEST.
+                |
+                | Aturan penyaringnya SAMA PERSIS dengan yang dipakai Other
+                | Payment bersumber Claim: petty cash tidak boleh melihat
+                | himpunan bukti yang berbeda dari yang dilihat claim yang
+                | sama bila ia dicairkan sendirian.
+                */
+                $bukti = $claim
+                    ? $claim->attachments
+                        ->filter(fn ($berkas): bool => (bool) ($berkas->claim_item_id ?? null))
+                        ->filter(fn ($berkas): bool => strtoupper(
+                            trim((string) $berkas->attachment_type),
+                        ) === ClaimAttachment::TYPE_REQUEST)
+                    : collect();
+
+                $item = $claim ? $claim->items->sortBy('id')->values() : collect();
+
+                $jumlahItem = round(
+                    $item->sum(fn ($satu): float => (float) $satu->amount),
+                    2,
+                );
+
+                /* Lihat "JALUR MUNDUR" di atas. */
+                if ($item->isEmpty() || $jumlahItem !== round($nilai, 2)) {
+                    return [array_merge($kelompok, [
+                        'key' => (int) $pasangan->id,
+                        'date' => $claim?->date,
+
+                        'description' => trim(
+                            $nomor . ($perihal !== '' ? ' - ' . $perihal : ''),
+                        ) ?: '-',
+
+                        /* Tidak berkuantitas, sama seperti baris Claim. */
+                        'qty' => null,
+                        'unit_price' => null,
+
+                        'amount' => $nilai,
+
+                        'category' => $claim && method_exists($claim, 'transactionCategoryLabel')
+                            ? $claim->transactionCategoryLabel()
+                            : ($claim->transactionCategory->name ?? null),
+
+                        'attachments' => $bukti->values(),
+                    ])];
+                }
+
+                $perItem = $bukti->groupBy(fn ($berkas): int => (int) $berkas->claim_item_id);
+
+                return $item
+                    ->map(fn ($satu): array => array_merge($kelompok, [
+                        'key' => (int) $satu->getKey(),
+
+                        'date' => $satu->date ?: $claim?->date,
+
+                        'description' => trim((string) $satu->description) ?: '-',
+
+                        'qty' => null,
+                        'unit_price' => null,
+
+                        'amount' => (float) $satu->amount,
+
+                        /*
+                        | Kategori ITEMnya, bukan himpunan milik claim.
+                        | Inilah yang membuat pemecahan ini ada gunanya:
+                        | kategori yang berbeda boleh dibebankan ke akun yang
+                        | berbeda.
+                        */
+                        'category' => $satu->transactionCategory->name ?? null,
+
+                        'attachments' => collect($perItem->get($satu->getKey(), collect()))->values(),
+                    ]))
+                    ->all();
             });
     }
 
