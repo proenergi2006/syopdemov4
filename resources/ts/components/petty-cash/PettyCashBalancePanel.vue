@@ -1,9 +1,16 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import axios from '@axios'
-import { showErrorToast } from '@/utils/alert'
+import TruncatedText from '@/components/common/TruncatedText.vue'
+import {
+  closeAlert,
+  showConfirmAlert,
+  showErrorToast,
+  showLoadingAlert,
+  showSuccessToast,
+} from '@/utils/alert'
 import { getApiErrorMessage } from '@/utils/apiHelper'
 import { usePermissionStore } from '@/stores/permission'
 import { LOCALE_ANGKA } from '@/utils/numberFormatter'
@@ -111,7 +118,7 @@ const props = withDefaults(defineProps<{
   warningsOnly: false,
 })
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const permissionStore = usePermissionStore()
 
@@ -434,6 +441,48 @@ const riwayatUntuk = ref<KasKecil | null>(null)
 const riwayatAwal = ref(0)
 const riwayatJenis = ref<string | null>(null)
 
+/*
+| Paginasi buku mutasi.
+|
+| Bawaannya 5 baris, bukan seluruhnya: yang membuka buku ini hampir selalu
+| menanyakan mutasi terakhir, dan deretan panjang justru mengubur barisnya.
+| "Semua" tetap disediakan untuk yang memang memeriksa dari awal.
+|
+| Halamannya dihitung server, bukan dipotong di layar: buku ini tidak punya
+| batas atas, dan memuat seluruhnya demi menampilkan lima baris adalah beban
+| yang tumbuh selamanya.
+*/
+const riwayatHalaman = ref(1)
+const riwayatPerHalaman = ref<number | 'ALL'>(5)
+const riwayatTotal = ref(0)
+const riwayatTotalHalaman = ref(1)
+const riwayatSampai = ref(0)
+
+/*
+| Batas atas permintaan "Semua", sama dengan batas validasi servernya.
+| Di atas angka ini halamannya tetap ada -- lebih baik terbagi daripada
+| satu permintaan yang menggantung.
+*/
+const BATAS_SEMUA = 1000
+
+const PILIHAN_PER_HALAMAN = [5, 10, 25, 50, 100]
+
+const opsiPerHalaman = computed(() => [
+  ...PILIHAN_PER_HALAMAN.map(n => ({ value: n, title: String(n) })),
+  { value: 'ALL' as const, title: t('pettyCash.ceiling.ledger.allRows') },
+])
+
+const ringkasRiwayat = computed(() => {
+  if (riwayatTotal.value === 0)
+    return t('pettyCash.ceiling.ledger.showing', { from: 0, to: 0, total: 0 })
+
+  return t('pettyCash.ceiling.ledger.showing', {
+    from: riwayatAwal.value,
+    to: riwayatSampai.value,
+    total: riwayatTotal.value,
+  })
+})
+
 const JENIS_MUTASI = ['OPENING', 'TOPUP', 'DISBURSEMENT', 'REVERSAL', 'ADJUSTMENT']
 
 const jenisOptions = computed(() =>
@@ -447,6 +496,20 @@ function labelJenis(kode: string): string {
   /* Jenis baru yang belum punya terjemahan tetap terbaca apa adanya. */
   return hasil === kunci ? kode : hasil
 }
+
+/*
+| Saringan yang sedang aktif, dirangkai jadi parameter permintaan.
+|
+| Diangkat dari muatRiwayat() supaya export memakai penyaring yang SAMA,
+| bukan salinannya: dua salinan akan berpisah jalan pada suntingan
+| berikutnya, dan selisihnya muncul sebagai berkas yang isinya tidak sama
+| dengan yang terlihat di layar -- tanpa galat apa pun yang menunjukkannya.
+|
+| Halamannya sengaja TIDAK di sini: export tidak berhalaman.
+*/
+const penyaringRiwayat = (): Record<string, unknown> => ({
+  entry_type: riwayatJenis.value || undefined,
+})
 
 const muatRiwayat = async (): Promise<void> => {
   const plafon = riwayatUntuk.value
@@ -462,17 +525,27 @@ const muatRiwayat = async (): Promise<void> => {
       {
         headers: { Accept: 'application/json' },
         params: {
-          per_page: 50,
-          entry_type: riwayatJenis.value || undefined,
+          page: riwayatHalaman.value,
+          per_page: riwayatPerHalaman.value === 'ALL'
+            ? Math.max(1, Math.min(riwayatTotal.value || BATAS_SEMUA, BATAS_SEMUA))
+            : riwayatPerHalaman.value,
+          ...penyaringRiwayat(),
         },
       },
     )
 
-    riwayatRows.value = response.data?.data?.data ?? []
-    riwayatAwal.value = Number(response.data?.meta?.from ?? 0)
+    const halaman = response.data?.data ?? {}
+
+    riwayatRows.value = halaman.data ?? []
+    riwayatAwal.value = Number(halaman.from ?? 0)
+    riwayatSampai.value = Number(halaman.to ?? 0)
+    riwayatTotal.value = Number(halaman.total ?? 0)
+    riwayatTotalHalaman.value = Math.max(1, Number(halaman.last_page ?? 1))
   }
   catch (error: unknown) {
     riwayatRows.value = []
+    riwayatTotal.value = 0
+    riwayatTotalHalaman.value = 1
 
     showErrorToast({
       title: t('common.alert.error'),
@@ -489,10 +562,130 @@ const bukaRiwayat = (row: KasKecil): void => {
   riwayatRows.value = []
   riwayatJenis.value = null
   riwayatAwal.value = 0
+  riwayatSampai.value = 0
+  riwayatTotal.value = 0
+  riwayatTotalHalaman.value = 1
+  riwayatHalaman.value = 1
+  riwayatPerHalaman.value = 5
   riwayatDialog.value = true
 
   muatRiwayat()
 }
+
+/*
+| Mengganti saringan atau jumlah baris WAJIB mengembalikan ke halaman 1:
+| halaman 4 dari hasil lama hampir selalu kosong pada hasil yang baru, dan
+| yang membacanya akan mengira mutasinya hilang.
+*/
+const gantiSaringanRiwayat = (): void => {
+  riwayatHalaman.value = 1
+  muatRiwayat()
+}
+
+/*
+|--------------------------------------------------------------------------
+| Export Excel buku mutasi
+|--------------------------------------------------------------------------
+| Berkasnya sama persis dengan yang diterbitkan layar Master Plafon -- kelas
+| export dan berkas lang yang sama di server. Yang berbeda hanya pintunya:
+| di sini izin petty_cash.export_balance, di sana izin master. Panel ini ada
+| justru untuk orang yang tidak memegang izin master mana pun.
+|
+| Penyaring yang dikirim SAMA PERSIS dengan yang sedang dipakai layarnya --
+| penyaringRiwayat() itu juga, bukan salinannya. Halamannya tidak ikut:
+| berkasnya memuat seluruh mutasi yang lolos saringan, bukan lima baris yang
+| kebetulan sedang terlihat.
+|--------------------------------------------------------------------------
+*/
+const canExportRiwayat = computed(() => permissionStore.can('petty_cash.export_balance'))
+
+const sedangExport = ref(false)
+
+const exportRiwayat = async (): Promise<void> => {
+  const plafon = riwayatUntuk.value
+
+  if (!plafon || sedangExport.value)
+    return
+
+  const konfirmasi = await showConfirmAlert({
+    title: t('pettyCash.ceiling.ledger.export.confirmTitle'),
+    text: t('pettyCash.ceiling.ledger.export.confirmText', { branch: plafon.branch ?? '-' }),
+    confirmButtonText: t('pettyCash.ceiling.ledger.export.button'),
+    cancelButtonText: t('common.actions.cancel'),
+  })
+
+  if (!konfirmasi?.isConfirmed)
+    return
+
+  sedangExport.value = true
+
+  try {
+    showLoadingAlert(
+      t('pettyCash.ceiling.ledger.export.loading'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.get(
+      `/fund-request/petty-cash/my-ceilings/${plafon.public_id}/ledger-export`,
+      {
+        params: {
+          lang: locale.value === 'en' ? 'en' : 'id',
+          ...penyaringRiwayat(),
+        },
+        responseType: 'blob',
+      },
+    )
+
+    /*
+    | Nama berkas diambil dari header Content-Disposition supaya mengikuti
+    | penamaan server, termasuk cap waktunya.
+    */
+    const disposition = String(response.headers?.['content-disposition'] ?? '')
+    const cocok = disposition.match(/filename="?([^";]+)"?/i)
+
+    const namaBerkas = cocok?.[1]
+      ? decodeURIComponent(cocok[1].trim())
+      : 'Buku_Mutasi_Kas_Kecil.xlsx'
+
+    const urlBlob = window.URL.createObjectURL(new Blob([response.data]))
+    const tautan = document.createElement('a')
+
+    tautan.href = urlBlob
+    tautan.setAttribute('download', namaBerkas)
+    document.body.appendChild(tautan)
+    tautan.click()
+    tautan.remove()
+
+    window.URL.revokeObjectURL(urlBlob)
+
+    closeAlert()
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: t('pettyCash.ceiling.ledger.export.success'),
+    })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: t('pettyCash.ceiling.ledger.export.failed'),
+    })
+  }
+  finally {
+    sedangExport.value = false
+  }
+}
+
+watch(riwayatPerHalaman, () => {
+  riwayatHalaman.value = 1
+  muatRiwayat()
+})
+
+watch(riwayatHalaman, () => {
+  muatRiwayat()
+})
 
 /* Tanggal berikut jamnya: dua mutasi di hari yang sama harus bisa diurut. */
 const waktu = (nilai: string | null): string => {
@@ -1019,7 +1212,12 @@ watch(() => terlihat.value.length, jumlah => {
               v-if="riwayatUntuk"
               class="pc-riwayat__ringkas"
             >
-              <span class="text-caption text-medium-emphasis">
+              <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                <VIcon
+                  icon="tabler-target"
+                  size="14"
+                />
+
                 {{ t('pettyCash.topup.form.ceiling') }}
               </span>
 
@@ -1030,11 +1228,29 @@ watch(() => terlihat.value.length, jumlah => {
               v-if="riwayatUntuk"
               class="pc-riwayat__ringkas"
             >
-              <span class="text-caption text-medium-emphasis">
+              <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                <VIcon
+                  icon="tabler-wallet"
+                  size="14"
+                />
+
                 {{ t('pettyCash.warningPanel.balance') }}
               </span>
 
               <strong>Rp {{ rupiah(riwayatUntuk.balance) }}</strong>
+            </div>
+
+            <div class="pc-riwayat__ringkas">
+              <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                <VIcon
+                  icon="tabler-list-numbers"
+                  size="14"
+                />
+
+                {{ t('pettyCash.ceiling.ledger.rowCount') }}
+              </span>
+
+              <strong>{{ rupiah(riwayatTotal) }}</strong>
             </div>
 
             <VSpacer />
@@ -1048,36 +1264,55 @@ watch(() => terlihat.value.length, jumlah => {
               prepend-inner-icon="tabler-filter"
               :items="jenisOptions"
               :label="t('pettyCash.ceiling.ledger.columns.type')"
-              @update:model-value="muatRiwayat"
+              @update:model-value="gantiSaringanRiwayat"
             />
           </div>
 
-          <VProgressLinear
-            v-if="riwayatLoading"
-            indeterminate
-            rounded
-            color="primary"
-            class="mb-4"
-          />
+          <div class="dt-bilah-muat mb-2">
+            <VProgressLinear
+              v-if="riwayatLoading"
+              indeterminate
+              rounded
+              height="4"
+              color="primary"
+            />
+          </div>
 
           <div
             v-if="!riwayatLoading && riwayatRows.length === 0"
             class="text-center text-medium-emphasis py-8"
           >
-            {{ t('pettyCash.ceiling.ledger.empty') }}
+            <VIcon
+              icon="tabler-book-off"
+              size="32"
+              class="mb-2 d-block mx-auto"
+            />
+
+            {{
+              riwayatJenis
+                ? t('pettyCash.ceiling.ledger.emptyFiltered')
+                : t('pettyCash.ceiling.ledger.empty')
+            }}
           </div>
 
           <VTable
             v-else
-            class="text-no-wrap"
+            class="dt-tabel pc-mutasi"
           >
+            <colgroup>
+              <col style="inline-size: 3.5rem;">
+              <col style="inline-size: 20%;">
+              <col>
+              <col style="inline-size: 17%;">
+              <col style="inline-size: 17%;">
+            </colgroup>
+
             <thead>
               <tr>
-                <th class="pc-riwayat__urut">
+                <th class="dt-no">
                   {{ t('pettyCash.topup.columns.index') }}
                 </th>
                 <th>{{ t('pettyCash.ceiling.ledger.columns.date') }}</th>
-                <th>{{ t('pettyCash.ceiling.ledger.columns.type') }}</th>
                 <th>{{ t('pettyCash.ceiling.ledger.columns.document') }}</th>
                 <th class="text-end">
                   {{ t('pettyCash.ceiling.ledger.columns.amount') }}
@@ -1085,10 +1320,6 @@ watch(() => terlihat.value.length, jumlah => {
                 <th class="text-end">
                   {{ t('pettyCash.ceiling.ledger.columns.balance') }}
                 </th>
-                <th class="pc-riwayat__catatan">
-                  {{ t('pettyCash.ceiling.ledger.columns.notes') }}
-                </th>
-                <th>{{ t('pettyCash.ceiling.ledger.columns.by') }}</th>
               </tr>
             </thead>
 
@@ -1097,50 +1328,117 @@ watch(() => terlihat.value.length, jumlah => {
                 v-for="(m, i) in riwayatRows"
                 :key="m.id"
               >
-                <td class="pc-riwayat__urut text-medium-emphasis">
+                <td class="dt-no text-medium-emphasis">
                   {{ riwayatAwal + i }}
                 </td>
 
-                <td>{{ waktu(m.created_at) }}</td>
+                <td class="dt-kiri">
+                  <div class="text-no-wrap">
+                    {{ waktu(m.created_at) }}
+                  </div>
 
-                <td>
-                  <VChip
-                    size="small"
-                    variant="tonal"
-                    :color="m.amount < 0 ? 'error' : 'success'"
-                  >
-                    {{ labelJenis(m.entry_type) }}
-                  </VChip>
+                  <TruncatedText
+                    class="text-caption text-medium-emphasis"
+                    :text="m.created_by ?? '-'"
+                  />
                 </td>
 
-                <td class="font-weight-medium">
-                  {{ m.reference_number ?? '-' }}
+                <td class="dt-nomor">
+                  <TruncatedText
+                    class="font-weight-medium"
+                    :text="m.reference_number ?? '-'"
+                  />
+
+                  <div class="pc-mutasi__ket text-caption">
+                    <span
+                      class="pc-mutasi__jenis"
+                      :class="m.amount < 0 ? 'text-error' : 'text-success'"
+                    >
+                      {{ labelJenis(m.entry_type) }}
+                    </span>
+
+                    <template v-if="m.notes">
+                      <span class="text-disabled">·</span>
+
+                      <TruncatedText
+                        class="text-medium-emphasis"
+                        :text="m.notes"
+                      />
+                    </template>
+                  </div>
                 </td>
 
                 <td
-                  class="text-end font-weight-medium"
+                  class="dt-status text-end font-weight-medium"
                   :class="m.amount < 0 ? 'text-error' : 'text-success'"
                 >
                   {{ nominalMutasi(m.amount) }}
                 </td>
 
-                <td class="text-end">
-                  Rp {{ rupiah(m.balance_after) }}
-                </td>
+                <td class="dt-kanan">
+                  <div>Rp {{ rupiah(m.balance_after) }}</div>
 
-                <td class="pc-riwayat__catatan text-medium-emphasis">
-                  {{ m.notes ?? '-' }}
+                  <div class="text-caption text-medium-emphasis d-md-none">
+                    {{ t('pettyCash.ceiling.ledger.columns.balance') }}
+                  </div>
                 </td>
-
-                <td>{{ m.created_by ?? '-' }}</td>
               </tr>
             </tbody>
           </VTable>
+
+          <!--
+            Kaki paginasi mengikuti bentuk yang dipakai daftar modul lain:
+            ringkasan di kiri bersama jumlah baris, nomor halaman di kanan.
+          -->
+          <div
+            v-if="riwayatTotal > 0"
+            class="pc-riwayat__kaki d-flex align-center flex-wrap justify-space-between gap-4 mt-4"
+          >
+            <div class="d-flex align-center gap-3">
+              <span class="text-body-2 text-medium-emphasis">
+                {{ ringkasRiwayat }}
+              </span>
+
+              <VSelect
+                v-model="riwayatPerHalaman"
+                density="compact"
+                variant="outlined"
+                hide-details
+                style="inline-size: 7.5rem;"
+                :items="opsiPerHalaman"
+              />
+            </div>
+
+            <VPagination
+              v-if="riwayatTotalHalaman > 1"
+              v-model="riwayatHalaman"
+              :length="riwayatTotalHalaman"
+              :total-visible="5"
+              density="comfortable"
+            />
+          </div>
         </VCardText>
 
         <VDivider />
 
         <VCardActions class="pc-riwayat__aksi">
+          <!--
+            Tombol mengikuti izin export tersendiri. Isi berkasnya persis
+            yang sedang terlihat: saringan jenis ikut, halamannya tidak.
+          -->
+          <VBtn
+            v-if="canExportRiwayat"
+            variant="tonal"
+            color="success"
+            class="text-none"
+            prepend-icon="tabler-file-spreadsheet"
+            :loading="sedangExport"
+            :disabled="sedangExport || riwayatTotal === 0"
+            @click="exportRiwayat"
+          >
+            {{ t('pettyCash.ceiling.ledger.export.button') }}
+          </VBtn>
+
           <VSpacer />
 
           <VBtn
@@ -1400,30 +1698,43 @@ watch(() => terlihat.value.length, jumlah => {
 .pc-riwayat__ringkas {
   display: flex;
   flex-direction: column;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
   line-height: 1.3;
 }
 
-/* Penanda tempat, bukan data: sesempit mungkin dan rata kanan. */
-.pc-riwayat__urut {
-  inline-size: 56px;
-  text-align: end;
-}
-
 /*
-| Keterangan boleh membungkus. Ia satu-satunya kolom yang panjangnya tidak
-| bisa ditebak, dan memotongnya dengan elipsis membuang justru bagian yang
-| menjelaskan baris yang paling tidak biasa -- penyesuaian manual, yang
-| memang hanya bisa dipertanggungjawabkan oleh kalimatnya.
+| Garisnya membuat kaki terbaca sebagai kaki. Tanpanya, ringkasan dan nomor
+| halaman mengambang begitu saja di bawah baris terakhir tabel.
 */
-.pc-riwayat__catatan {
-  max-inline-size: 360px;
-  min-inline-size: 220px;
-  white-space: normal;
+.pc-riwayat__kaki {
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
 }
 
 .pc-riwayat__aksi {
   gap: 8px;
   padding-block: 14px;
   padding-inline: 20px;
+}
+/*
+| Buku mutasi memakai tabel bersama (_daftar-tabel.scss): lima kolom, baris
+| seragam, kartu di ponsel. Jenis dan keterangan turun menjadi keterangan
+| kecil di bawah nomor dokumen; keterangan yang panjang dipotong elipsis dan
+| tampil utuh di tooltip -- kalimatnya tetap terbaca seluruhnya, hanya tidak
+| lagi membuat satu baris setinggi tiga.
+*/
+.pc-mutasi__ket {
+  display: flex;
+  overflow: hidden;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.pc-mutasi__jenis {
+  flex: 0 0 auto;
+  font-weight: 500;
 }
 </style>

@@ -5,6 +5,7 @@ namespace App\Services\OtherPayment;
 use App\Models\OtherPayment;
 use App\Models\Claim;
 use App\Models\CashAdvance;
+use App\Services\FundRequest\ClaimPrintBlock;
 use App\Services\FundRequest\PrintAttachmentCollector;
 use App\Services\FundRequest\RupiahWords;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
@@ -40,6 +41,7 @@ class OtherPaymentPrintComposer
     public function __construct(
         private readonly OtherPaymentSourceRegistry $registry,
         private readonly PrintAttachmentCollector $lampiran,
+        private readonly ClaimPrintBlock $penyusunClaim,
     ) {
     }
 
@@ -175,37 +177,19 @@ class OtherPaymentPrintComposer
      */
     private function blokClaim(Claim $claim, bool $denganLampiran): array
     {
-        $claim->loadMissing([
-            'branchData:id,nama_cabang,inisial_cabang',
-            'departmentData:id,kode,nama',
-            'transactionCategory:id,code,name',
-            'items.transactionCategory:id,name',
-            'creator:id,name',
-            'submitter:id,name',
-            'approvals',
-        ]);
-
-        $total = (float) ($claim->total_amount ?: $claim->items->sum(fn ($i) => (float) ($i->amount ?? 0)));
-
-        $berkas = $denganLampiran
-            ? $this->lampiranDokumen($claim)
-            : ['pages' => [], 'others' => []];
-
-        return [
-            'style' => 'claim-styles',
-            'body' => 'claim-body',
-            'number' => (string) $claim->claim_number,
-
-            'data' => [
-                'claim' => $claim,
-                'totalAmount' => $total,
-                'terbilang' => RupiahWords::of($total),
-                'requester' => $this->pemohon($claim),
-                'approvers' => $this->penyetuju($claim->approvals),
-                'attachmentPages' => $berkas['pages'],
-                'attachmentOthers' => $berkas['others'],
-            ],
-        ];
+        /*
+        | Diteruskan ke ClaimPrintBlock, tidak disusun di sini.
+        |
+        | Petty Cash menggabungkan claim-claimnya dengan blok yang sama
+        | persis. Dua salinan berarti satu kolom yang dirapikan di satu
+        | cetakan diam-diam tertinggal di cetakan yang lain.
+        |
+        | Hasilnya identik dengan susunan sebelumnya: Claim tidak punya
+        | otherPaymentLineAttachments(), jadi berkasDokumen() memang hanya
+        | pernah mengembalikan relasi attachments-nya sendiri -- yang
+        | sekarang dibaca langsung di sana.
+        */
+        return $this->penyusunClaim->susun($claim, $denganLampiran);
     }
 
     /**

@@ -23,6 +23,7 @@ import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { useNavigationStore } from '@/stores/navigation'
 import { usePermissionStore } from '@/stores/permission'
 import RevisionHistory from '@/components/fund_request/RevisionHistory.vue'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 
 interface RealizationRow {
 
@@ -92,6 +93,15 @@ interface RealizationRow {
   can_finance_approve?: boolean
 
   /*
+  | Boleh dikembalikan ke pemohon DARI meja Finance.
+  |
+  | Dihitung server, bukan di sini: jendelanya menggabungkan status dokumen
+  | dengan finance_status, dan dua aturan yang berdiri sendiri-sendiri pada
+  | akhirnya berselisih.
+  */
+  can_finance_return?: boolean
+
+  /*
   | Boleh membatalkan dokumen INI. Dihitung server dengan penjaga yang sama
   | dengan endpoint-nya, karena izin batal punya cakupannya sendiri --
   | OWN_DATA, OWN_CABANG, dan seterusnya. Tanpa ini tombolnya muncul di
@@ -121,6 +131,7 @@ interface RealizationAbilities {
   can_reject_return: boolean
   can_finalize: boolean
   can_finance_approve: boolean
+  can_finance_return: boolean
   can_verify: boolean
 }
 
@@ -185,6 +196,7 @@ const defaultAbilities = (): RealizationAbilities => ({
   can_reject_return: false,
   can_finalize: false,
   can_finance_approve: false,
+  can_finance_return: false,
   can_verify: false,
 })
 
@@ -1504,12 +1516,12 @@ const approveRealization = async (catatan: string | null): Promise<void> => {
 | sama persis dengan tombol Setujui, karena yang berhak menyuruh
 | memperbaiki adalah yang berhak menilai.
 |
-| Finance TIDAK termasuk, walau ia memegang izin penarikan penerimaan.
-| Menarik penerimaan berkas dan menilai isi dokumen adalah dua wewenang
-| berbeda; yang kedua milik rantai approval, dan Finance tidak berdiri di
-| dalamnya. Jalan mundur Finance tetap ada lewat "Batalkan Terima", yang
-| mengembalikan dokumennya ke APPROVED tanpa memaksa siapa pun mengulang
-| approval.
+| Finance TIDAK lewat sini. Ia punya pintunya sendiri sejak 28 Desember
+| 2026 -- lihat canFinanceReturnRow di bawah -- yang jendelanya, izinnya,
+| dan akibatnya berbeda: pintu ini membongkar rantai approval dan memutar
+| dokumennya dari awal, pintu itu mempertahankannya dan mengembalikannya
+| langsung ke meja Finance. Jalan mundur tanpa revisi tetap ada lewat
+| "Batalkan Terima".
 |
 | Yang sudah dicairkan, dibayarkan, atau diselesaikan tidak lewat sini;
 | servernya menolak, dan di sini tombolnya pun tidak muncul.
@@ -1579,6 +1591,100 @@ const returnForRevision = async (alasan: string | null): Promise<void> => {
   }
   finally {
     returnLoading.value = false
+  }
+}
+
+/*
+|--------------------------------------------------------------------------
+| Kembalikan untuk revisi DARI MEJA FINANCE
+|--------------------------------------------------------------------------
+| Pintu kedua, milik Finance, berdampingan dengan pintu approver di atas.
+|
+| Satu penjaga saja: can_finance_return dari server. Ia sudah menggabungkan
+| izinnya, status dokumennya, dan tahap Finance-nya -- menghitung ulang di
+| sini berarti dua aturan yang bisa berselisih, dan yang berselisih di
+| sini memunculkan tombol yang servernya tolak.
+|
+| Bedanya dengan Batalkan Terima: yang itu menarik berkasnya tanpa menyuruh
+| siapa pun memperbaiki apa-apa; yang ini mengembalikan dokumennya ke
+| pemohon untuk diperbaiki, lalu pengajuan ulangnya kembali ke Finance
+| tanpa melewati approval lagi.
+*/
+const canFinanceReturnRow = (row: RealizationRow): boolean =>
+  Boolean(row.can_finance_return)
+
+const financeReturnDialog = ref(false)
+const financeReturnTarget = ref<RealizationRow | null>(null)
+const financeReturnReason = ref('')
+const financeReturnError = ref('')
+const financeReturnLoading = ref(false)
+
+const openFinanceReturn = (row: RealizationRow): void => {
+  financeReturnTarget.value = row
+  financeReturnReason.value = ''
+  financeReturnError.value = ''
+  financeReturnDialog.value = true
+}
+
+const financeReturn = async (): Promise<void> => {
+  if (!financeReturnTarget.value?.public_id || financeReturnLoading.value)
+    return
+
+  /* Sama dengan penjaga di server: tiga huruf. */
+  if (financeReturnReason.value.trim().length < 3) {
+    financeReturnError.value = t('common.revision.reasonRequired')
+
+    return
+  }
+
+  const konfirmasi = await showConfirmAlert({
+    title: t('cashAdvanceRealization.list.financeReturn.confirmTitle'),
+    text: t('cashAdvanceRealization.list.financeReturn.confirmText', {
+      nomor: financeReturnTarget.value.realization_number,
+    }),
+    confirmButtonText: t('cashAdvanceRealization.list.financeReturn.confirm'),
+    cancelButtonText: t('common.actions.cancel'),
+  })
+
+  if (!konfirmasi.isConfirmed)
+    return
+
+  financeReturnLoading.value = true
+
+  try {
+    showLoadingAlert(
+      t('common.alert.processing'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.patch(
+      `/fund-request/cash-advance-realization/${encodeURIComponent(financeReturnTarget.value.public_id)}/finance-return`,
+      { reason: financeReturnReason.value.trim() },
+      { headers: { Accept: 'application/json' } },
+    )
+
+    closeAlert()
+
+    financeReturnDialog.value = false
+    detailDialog.value = false
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: response.data?.message || t('common.revision.successFallback'),
+    })
+
+    await fetchRealizations({ diam: true })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    financeReturnError.value = getApiErrorMessage(
+      error,
+      t('common.revision.failedFallback'),
+    )
+  }
+  finally {
+    financeReturnLoading.value = false
   }
 }
 
@@ -3650,13 +3756,32 @@ onMounted(async () => {
 
       <VDivider />
 
-      <VTable class="text-no-wrap">
+      <!--
+        Kolom berlebar tetap dengan tinggi baris seragam -- lihat
+        resources/styles/_daftar-tabel.scss. Tanggal menumpang di bawah nomor
+        realisasi, cabang · department di bawah nomor FPU, nilai FPU di bawah
+        nilai realisasi, arah selisih di bawah selisihnya.
+      -->
+      <VTable class="dt-tabel">
+        <colgroup>
+          <col
+            v-if="canBulkSelect"
+            style="inline-size: 3rem;"
+          >
+          <col style="inline-size: 3.5rem;">
+          <col style="inline-size: 21%;">
+          <col style="inline-size: 21%;">
+          <col style="inline-size: 15%;">
+          <col style="inline-size: 13%;">
+          <col>
+        </colgroup>
+
         <thead>
           <tr>
             <th
               v-if="canBulkSelect"
               scope="col"
-              style="inline-size: 3rem;"
+              class="dt-pilih"
             >
               <VCheckbox
                 :model-value="allSelected"
@@ -3676,21 +3801,6 @@ onMounted(async () => {
             </th>
             <th scope="col">
               {{ t('cashAdvanceRealization.list.table.advanceNumber') }}
-            </th>
-            <th scope="col">
-              {{ t('cashAdvanceRealization.list.table.date') }}
-            </th>
-            <th scope="col">
-              {{ t('cashAdvanceRealization.list.table.branch') }}
-            </th>
-            <th scope="col">
-              {{ t('cashAdvanceRealization.list.table.department') }}
-            </th>
-            <th
-              scope="col"
-              class="text-end"
-            >
-              {{ t('cashAdvanceRealization.list.table.totalAdvance') }}
             </th>
             <th
               scope="col"
@@ -3721,7 +3831,10 @@ onMounted(async () => {
               'car-row-need-reimburse': differenceActionState(row)?.mode === 'REIMBURSE',
             }"
           >
-            <td v-if="canBulkSelect">
+            <td
+              v-if="canBulkSelect"
+              class="dt-pilih"
+            >
               <VCheckbox
                 v-if="rowBulkAction(row) !== null"
                 :model-value="isSelected(row)"
@@ -3732,41 +3845,29 @@ onMounted(async () => {
               />
             </td>
 
-            <td class="text-medium-emphasis">
+            <td class="dt-no text-medium-emphasis">
               {{ ((currentPage - 1) * rowPerPage) + Number(index) + 1 }}
             </td>
 
-            <td>
+            <!--
+              Keterangan di bawah nomor: tanggal, dan "Menunggu approval Anda"
+              bila baris ini menunggu pembukanya -- dulu chip di baris ketiga.
+            -->
+            <td class="dt-nomor">
               <VMenu location="bottom start">
                 <template #activator="{ props }">
-                  <div
+                  <button
                     v-bind="props"
-                    class="ca-number-action d-inline-flex flex-column gap-1"
+                    type="button"
+                    class="dt-nomor-aksi"
                   >
-                    <div class="d-flex align-center gap-1 font-weight-medium text-primary">
-                      <span>{{ row.realization_number || '-' }}</span>
+                    <TruncatedText :text="row.realization_number || '-'" />
 
-                      <VIcon
-                        icon="tabler-chevron-down"
-                        size="16"
-                      />
-                    </div>
-
-                    <VChip
-                      v-if="row.can_approve"
-                      size="x-small"
-                      color="warning"
-                      variant="tonal"
-                    >
-                      <VIcon
-                        icon="tabler-alert-circle"
-                        size="14"
-                        start
-                      />
-
-                      {{ t('cashAdvanceRealization.list.menu.waitingMyApprovalBadge') }}
-                    </VChip>
-                  </div>
+                    <VIcon
+                      icon="tabler-chevron-down"
+                      size="16"
+                    />
+                  </button>
                 </template>
 
                 <VList>
@@ -3923,6 +4024,36 @@ onMounted(async () => {
 
                     <VListItemTitle class="text-primary">
                       {{ t('cashAdvanceRealization.list.menu.receive') }}
+                    </VListItemTitle>
+                  </VListItem>
+
+                  <!--
+                    Mengembalikan ke pemohon DARI meja Finance.
+
+                    Berdampingan dengan Batalkan Terima dan sengaja tidak
+                    digabung: yang itu hanya menarik berkasnya, yang ini
+                    menyuruh pemohon memperbaiki isinya lalu menerimanya
+                    kembali di meja yang sama tanpa approval ulang.
+
+                    Satu penjaga saja -- jendelanya sudah dihitung server.
+                  -->
+                  <VListItem
+                    v-if="canFinanceReturnRow(row)"
+                    href="javascript:void(0)"
+                    :disabled="financeReturnLoading"
+                    @click="openFinanceReturn(row)"
+                  >
+                    <template #prepend>
+                      <VIcon
+                        icon="tabler-rotate-rectangle"
+                        :size="20"
+                        color="warning"
+                        class="me-3"
+                      />
+                    </template>
+
+                    <VListItemTitle class="text-warning">
+                      {{ t('cashAdvanceRealization.list.financeReturn.menu') }}
                     </VListItemTitle>
                   </VListItem>
 
@@ -4127,61 +4258,83 @@ onMounted(async () => {
                   </VListItem>
                 </VList>
               </VMenu>
+
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="row.can_approve
+                  ? `${formatDate(row.date) || '-'} · ${t('cashAdvanceRealization.list.menu.waitingMyApprovalBadge')}`
+                  : (formatDate(row.date) || '-')"
+              >
+                {{ formatDate(row.date) || '-' }}<span
+                  v-if="row.can_approve"
+                  class="text-warning font-weight-medium"
+                > · {{ t('cashAdvanceRealization.list.menu.waitingMyApprovalBadge') }}</span>
+              </TruncatedText>
             </td>
 
-            <td class="text-medium-emphasis">
-              {{ row.advance_number || '-' }}
+            <!-- Nomor FPU asalnya, dengan cabang · department sebagai keterangan. -->
+            <td class="dt-lebar">
+              <TruncatedText
+                tag="div"
+                :text="row.advance_number || '-'"
+              />
+
+              <TruncatedText
+                tag="div"
+                class="text-caption text-medium-emphasis"
+                :text="[row.branch, row.department].filter(Boolean).join(' · ') || '-'"
+              />
             </td>
 
-            <td>{{ formatDate(row.date) || '-' }}</td>
-            <td>{{ row.branch || '-' }}</td>
-            <td>{{ row.department || '-' }}</td>
+            <!-- Nilai realisasi, dengan nilai FPU yang dicairkan sebagai pembandingnya. -->
+            <td class="dt-kanan">
+              <div class="font-weight-medium">
+                Rp {{ formatNumberWithoutRp(Number(row.total_realization_amount || 0)) }}
+              </div>
 
-            <td class="text-end text-medium-emphasis">
-              Rp {{ formatNumberWithoutRp(Number(row.total_advance_amount || 0)) }}
-            </td>
-
-            <td class="text-end">
-              Rp {{ formatNumberWithoutRp(Number(row.total_realization_amount || 0)) }}
-            </td>
-
-            <td class="text-end">
-              <div class="d-flex flex-column align-end gap-1">
-                <span class="font-weight-medium">
-                  Rp {{ formatNumberWithoutRp(Math.abs(Number(row.difference_amount || 0))) }}
-                </span>
-
-                <!--
-                  Penanda arah selisih; tidak muncul bila realisasi pas dengan
-                  nilai yang dicairkan.
-                -->
-                <VChip
-                  v-if="row.difference_type && row.difference_type !== 'NONE'"
-                  size="x-small"
-                  variant="tonal"
-                  :color="row.difference_type === 'RETURN' ? 'success' : 'warning'"
-                >
-                  {{ row.difference_type === 'RETURN'
-                    ? t('cashAdvanceRealization.difference.return')
-                    : t('cashAdvanceRealization.difference.reimburse') }}
-                </VChip>
+              <div class="text-caption text-medium-emphasis">
+                {{ t('cashAdvanceRealization.list.table.totalAdvance') }}
+                Rp {{ formatNumberWithoutRp(Number(row.total_advance_amount || 0)) }}
               </div>
             </td>
 
-            <td>
-              <div class="d-flex flex-column align-start gap-1">
-                <!--
-                  Status PROSES FINANCE, bukan status approval.
+            <!--
+              Selisih, dengan arahnya sebagai keterangan; tidak ada keterangan
+              bila realisasi pas dengan nilai yang dicairkan.
+            -->
+            <td class="dt-kiri text-end">
+              <div class="font-weight-medium">
+                Rp {{ formatNumberWithoutRp(Math.abs(Number(row.difference_amount || 0))) }}
+              </div>
 
-                  Yang mengerjakan tahap Finance tidak perlu ikut memikul
-                  enam nama status yang bukan urusannya; ia cukup melihat apa
-                  yang harus ia kerjakan. Perjalanan approval tetap utuh dan
-                  bisa dibaca di modal detail.
+              <div
+                v-if="row.difference_type && row.difference_type !== 'NONE'"
+                class="text-caption font-weight-medium"
+                :class="row.difference_type === 'RETURN' ? 'text-success' : 'text-warning'"
+              >
+                {{ row.difference_type === 'RETURN'
+                  ? t('cashAdvanceRealization.difference.return')
+                  : t('cashAdvanceRealization.difference.reimburse') }}
+              </div>
+            </td>
 
-                  Dokumen yang belum sampai ke Finance menampilkan status
-                  approval-nya -- pemohon yang membuka daftarnya perlu tahu
-                  draftnya masih draft.
-                -->
+            <!--
+              Status PROSES FINANCE, bukan status approval.
+
+              Yang mengerjakan tahap Finance tidak perlu ikut memikul enam nama
+              status yang bukan urusannya; ia cukup melihat apa yang harus ia
+              kerjakan. Perjalanan approval tetap utuh di modal detail.
+              Dokumen yang belum sampai ke Finance menampilkan status
+              approval-nya.
+
+              Baris kedua: tindakan yang masih ditunggu. Bagi Finance hanya
+              "menunggu bukti pengembalian" -- tanpanya ada baris di mejanya
+              tanpa satu pun aksi dan tanpa penjelasan. Dulu ini chip-chip
+              yang bertumpuk di bawah status.
+            -->
+            <td class="dt-status">
+              <div class="dt-deret">
                 <VChip
                   size="small"
                   :color="rowStatusChip(row).color"
@@ -4190,11 +4343,6 @@ onMounted(async () => {
                   {{ rowStatusChip(row).label }}
                 </VChip>
 
-                <!--
-                  Lencana revisi, pada dokumen yang pernah dikembalikan.
-                  Tetap tampil walau dokumennya sudah berjalan lagi: inilah
-                  yang memberi tahu approver bahwa isinya sudah berubah.
-                -->
                 <VChip
                   v-if="!tampilanFinance && (row.revision_count || 0) > 0"
                   size="x-small"
@@ -4203,46 +4351,31 @@ onMounted(async () => {
                 >
                   {{ t('common.revision.badge', { n: row.revision_count }) }}
                 </VChip>
-
-                <!--
-                  Penanda tindakan yang masih ditunggu. Approved saja belum
-                  berarti selesai selama uangnya belum berpindah.
-                -->
-                <!--
-                  Satu-satunya keterangan yang tetap tampil bagi Finance.
-
-                  Tanpa ini ada baris di mejanya yang tidak punya satu pun
-                  aksi, dan tidak ada yang menjelaskan kenapa -- yang
-                  membacanya akan mengira tombolnya hilang. Yang ditunggu
-                  memang bukan dia, melainkan pemohonnya.
-                -->
-                <VChip
-                  v-if="tampilanFinance && menungguBuktiPengembalian(row)"
-                  size="x-small"
-                  variant="outlined"
-                  color="secondary"
-                  prepend-icon="tabler-clock"
-                >
-                  {{ t('cashAdvanceRealization.list.pending.awaitingReturnProof') }}
-                </VChip>
-
-                <VChip
-                  v-if="!tampilanFinance && differenceActionState(row)"
-                  size="x-small"
-                  variant="flat"
-                  :color="differenceActionState(row)!.color"
-                  :prepend-icon="differenceActionState(row)!.icon"
-                >
-                  {{ differenceActionState(row)!.label }}
-                </VChip>
-
               </div>
+
+              <TruncatedText
+                v-if="tampilanFinance && menungguBuktiPengembalian(row)"
+                tag="div"
+                class="text-caption text-medium-emphasis mt-1"
+                :text="t('cashAdvanceRealization.list.pending.awaitingReturnProof')"
+              />
+
+              <TruncatedText
+                v-else-if="!tampilanFinance && differenceActionState(row)"
+                tag="div"
+                class="text-caption font-weight-medium mt-1"
+                :class="`text-${differenceActionState(row)!.color}`"
+                :text="differenceActionState(row)!.label"
+              />
             </td>
           </tr>
 
-          <tr v-if="!loading && !rows.length">
+          <tr
+            v-if="!loading && !rows.length"
+            class="dt-baris-kosong"
+          >
             <td
-              :colspan="canBulkSelect ? 11 : 10"
+              :colspan="canBulkSelect ? 7 : 6"
               class="text-center py-8"
             >
               <div class="text-body-1 font-weight-medium">
@@ -6148,6 +6281,84 @@ onMounted(async () => {
             @click="submitUnreceive"
           >
             {{ t('cashAdvanceRealization.list.unreceive.confirm') }}
+          </VBtn>
+        </VCardActions>
+      </VCard>
+    </VDialog>
+
+    <!--
+      KEMBALIKAN UNTUK REVISI DARI MEJA FINANCE
+
+      Peringatannya menyebut dua akibat yang tidak terbaca dari namanya:
+      dokumennya kembali ke tangan pemohon, dan pengajuan ulangnya tidak
+      melewati approval lagi -- jadi yang menekan ini adalah orang yang
+      akan menerimanya kembali.
+    -->
+    <VDialog
+      v-model="financeReturnDialog"
+      max-width="520"
+    >
+      <VCard v-if="financeReturnTarget">
+        <VCardTitle class="text-h6 font-weight-bold">
+          {{ t('cashAdvanceRealization.list.financeReturn.title') }}
+        </VCardTitle>
+
+        <VDivider />
+
+        <VCardText>
+          <VAlert
+            type="warning"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+          >
+            {{ t('cashAdvanceRealization.list.financeReturn.warning') }}
+          </VAlert>
+
+          <VAlert
+            v-if="financeReturnError"
+            type="error"
+            variant="tonal"
+            density="compact"
+            class="mb-4"
+          >
+            {{ financeReturnError }}
+          </VAlert>
+
+          <div class="text-body-2 text-medium-emphasis mb-3">
+            {{ t('cashAdvanceRealization.list.financeReturn.reasonHint') }}
+          </div>
+
+          <VTextarea
+            v-model="financeReturnReason"
+            :label="t('cashAdvanceRealization.list.financeReturn.reason')"
+            rows="3"
+            density="comfortable"
+            autofocus
+          />
+        </VCardText>
+
+        <VDivider />
+
+        <VCardActions class="justify-end">
+          <VBtn
+            variant="tonal"
+            color="secondary"
+            class="text-none"
+            :disabled="financeReturnLoading"
+            @click="financeReturnDialog = false"
+          >
+            {{ t('common.actions.cancel') }}
+          </VBtn>
+
+          <VBtn
+            color="warning"
+            class="text-none"
+            :loading="financeReturnLoading"
+            :disabled="financeReturnReason.trim().length < 3"
+            @click="financeReturn"
+          >
+            {{ t('cashAdvanceRealization.list.financeReturn.confirm') }}
           </VBtn>
         </VCardActions>
       </VCard>

@@ -1,5 +1,5 @@
 {
-  "noAccess": "Anda tidak memiliki akses ke Journal Voucher.",
+  "noAccess": "Anda tidak memiliki akses ke Jurnal Umum.",
   "status": {
     "DRAFT": "Draft",
     "IN PROGRESS": "Proses Approval",
@@ -9,8 +9,8 @@
     "CANCELLED": "Dibatalkan"
   },
   "list": {
-    "filtersTitle": "Journal Voucher",
-    "filtersSubtitle": "Jurnal umum atas dokumen yang sudah disetujui. Untuk sekarang jenisnya baru satu: Top Up Petty Cash.",
+    "filtersTitle": "Jurnal Umum",
+    "filtersSubtitle": "Saring daftar Jurnal Umum sesuai kebutuhan Anda.",
     "resetButton": "Reset",
     "search": "Cari nomor atau catatan",
     "status": "Status",
@@ -19,10 +19,10 @@
     "dateFrom": "Tanggal dari",
     "dateTo": "Tanggal sampai",
     "dateRangeInvalid": "Tanggal \"dari\" tidak boleh melewati tanggal \"sampai\".",
-    "addButton": "Buat Journal Voucher",
-    "empty": "Belum ada Journal Voucher.",
-    "emptyFiltered": "Tidak ada Journal Voucher yang cocok dengan penyaring ini.",
-    "loadFailed": "Daftar Journal Voucher gagal dimuat.",
+    "addButton": "Buat Jurnal Umum",
+    "empty": "Belum ada Jurnal Umum.",
+    "emptyFiltered": "Tidak ada Jurnal Umum yang cocok dengan penyaring ini.",
+    "loadFailed": "Daftar Jurnal Umum gagal dimuat.",
     "refreshFailed": "Daftar gagal disegarkan. Angka di layar mungkin sudah tidak terbaru.",
     "showing": "Menampilkan {from}-{to} dari {total}",
     "columns": {
@@ -40,19 +40,55 @@
     "menu": {
       "detail": "Lihat Detail",
       "edit": "Ubah",
-      "delete": "Hapus"
+      "delete": "Hapus",
+      "submit": "Ajukan",
+      "approve": "Setujui",
+      "reject": "Tolak",
+      "cancel": "Batalkan",
+      "print": "Cetak PDF"
     },
     "delete": {
-      "confirmTitle": "Hapus Journal Voucher ini?",
+      "confirmTitle": "Hapus Jurnal Umum ini?",
       "confirmText": "{number} akan dihapus. Dokumen sumbernya kembali bisa dijurnal pada voucher yang baru.",
       "confirmButton": "Ya, hapus",
-      "loading": "Menghapus Journal Voucher...",
-      "success": "Journal Voucher berhasil dihapus.",
-      "failed": "Journal Voucher gagal dihapus."
+      "loading": "Menghapus Jurnal Umum...",
+      "success": "Jurnal Umum berhasil dihapus.",
+      "failed": "Jurnal Umum gagal dihapus."
+    },
+    "notNumbered": "Belum bernomor",
+    "onlyMyApproval": "Hanya yang menunggu approval saya",
+    "submit": {
+      "confirmTitle": "Ajukan Jurnal Umum ini?",
+      "confirmText": "{number} akan diteruskan ke penyetuju dan tidak bisa diubah lagi, kecuali dikembalikan untuk revisi.",
+      "confirmButton": "Ya, ajukan",
+      "loading": "Mengajukan voucher...",
+      "success": "Jurnal Umum berhasil diajukan.",
+      "failed": "Jurnal Umum gagal diajukan."
+    },
+    "print": {
+      "loading": "Menyiapkan cetakan Jurnal Umum...",
+      "popupBlocked": "Popup diblokir browser. Mohon izinkan popup untuk situs ini.",
+      "windowClosed": "Jendela cetak telah ditutup.",
+      "urlFailed": "URL cetak gagal dibuat.",
+      "failed": "Cetakan Jurnal Umum gagal dibuka.",
+      "dialogTitle": "Cetak Jurnal Umum",
+      "langLabel": "Bahasa cetakan",
+      "langId": "Bahasa Indonesia",
+      "langEn": "English",
+      "attachmentCount": "Dokumen {document} punya {count} bukti.",
+      "attachmentInclude": "Gabungkan bukti dokumen sumber ke dalam satu PDF",
+      "attachmentPdfNotice": "Bukti berupa gambar ditambahkan di halaman-halaman berikutnya, satu gambar per halaman, lengkap dengan nomor dokumen asalnya. Bukti berformat PDF tidak bisa digabung, tetapi namanya dicantumkan di halaman terakhir supaya bisa dibuka terpisah.",
+      "confirm": "Cetak"
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Menyiapkan file Excel Jurnal Umum...",
+      "success": "Data Jurnal Umum berhasil diexport.",
+      "failed": "Export data Jurnal Umum gagal diproses."
     }
   },
   "create": {
-    "title": "Buat Journal Voucher",
+    "title": "Buat Jurnal Umum",
     "subtitle": "Pilih cabang, lalu dokumen yang akan dijurnal.",
     "back": "Kembali",
     "step1": {
@@ -61,12 +97,11 @@
       "branch": "Cabang",
       "autoFilled": "Terisi otomatis dari cakupan akses Anda.",
       "documentType": "Jenis Dokumen",
-      "typeSingle": "Untuk sekarang jenisnya baru satu, jadi tidak perlu dipilih.",
       "filterHint": "Yang muncul pada tahap berikutnya hanya dokumen yang sudah disetujui penuh dan belum pernah dijurnal."
     },
     "step2": {
       "title": "Dokumen",
-      "subtitle": "Satu Journal Voucher hanya untuk satu dokumen.",
+      "subtitle": "Satu Jurnal Umum hanya untuk satu dokumen.",
       "label": "Nomor dokumen",
       "hint": "Satu dokumen saja. Memilih yang lain menggantikan pilihan sebelumnya.",
       "waitingBranch": "Pilih cabangnya lebih dulu.",
@@ -80,48 +115,51 @@
       "title": "Rincian Dokumen & Akun",
       "subtitle": "Periksa rinciannya, lalu tentukan akun debit dan kreditnya.",
       "waitingDocument": "Pilih dokumennya lebih dulu.",
+      "loadingDetail": "Memuat rincian dokumen...",
       "sourceTitle": "Rincian dokumen",
       "journalTitle": "Akun jurnal",
-      "accountsPending": "Daftar akun belum tersambung ke Accurate Online, jadi nomor dan nama akunnya masih diketik sendiri. Begitu sambungannya tersedia, kolom ini menjadi pilihan.",
-      "debitAccountNo": "Nomor akun debit",
-      "debitAccountName": "Nama akun debit",
-      "creditAccountNo": "Nomor akun kredit",
-      "creditAccountName": "Nama akun kredit",
       "debit": "Debit",
       "credit": "Kredit",
       "amount": "Nilai jurnal",
-      "amountHint": "Mengikuti nilai dokumen sumbernya, tidak bisa diubah."
+      "debitAccount": "Akun debit",
+      "creditAccount": "Akun kredit",
+      "accountLoading": "Memuat daftar akun...",
+      "accountEmpty": "Tidak ada akun yang cocok.",
+      "accountLoadFailed": "Daftar akun gagal dimuat dari Accurate Online.",
+      "accountReload": "Muat ulang daftar akun",
+      "attachments": "Bukti dokumen",
+      "attachmentsEmpty": "Dokumen ini tidak punya bukti terlampir."
     },
     "voucher": {
       "title": "Data Voucher",
-      "number": "Nomor Journal Voucher",
-      "numberHint": "Diketik sendiri, sama seperti Other Payment.",
+      "number": "Nomor Jurnal Umum",
       "date": "Tanggal voucher",
       "notes": "Catatan",
       "required": "Wajib diisi.",
       "invalid": "Ada isian yang belum benar. Periksa kolom bertanda merah.",
       "saveButton": "Simpan",
-      "confirmTitle": "Simpan Journal Voucher ini?",
+      "confirmTitle": "Simpan Jurnal Umum ini?",
       "confirmText": "Voucher disimpan sebagai draft. Dokumen sumbernya langsung terpakai dan tidak bisa dijurnal voucher lain.",
       "confirmButton": "Ya, simpan",
-      "saving": "Menyimpan Journal Voucher...",
-      "saved": "Journal Voucher berhasil disimpan.",
-      "saveFailed": "Journal Voucher gagal disimpan.",
-      "updateConfirmTitle": "Simpan perubahan Journal Voucher ini?",
+      "saving": "Menyimpan Jurnal Umum...",
+      "saved": "Jurnal Umum berhasil disimpan.",
+      "saveFailed": "Jurnal Umum gagal disimpan.",
+      "updateConfirmTitle": "Simpan perubahan Jurnal Umum ini?",
       "updateConfirmText": "Perubahan pada {number} akan disimpan.",
-      "updated": "Perubahan Journal Voucher berhasil disimpan."
+      "updated": "Perubahan Jurnal Umum berhasil disimpan.",
+      "accurateFailed": "Jurnal Umum tersimpan, tetapi belum masuk ke Accurate Online. Buka halaman ubahnya lalu simpan lagi untuk mengirim ulang."
     }
   },
   "edit": {
-    "title": "Ubah Journal Voucher",
+    "title": "Ubah Jurnal Umum",
     "subtitle": "Mengubah dokumen sumbernya juga diperbolehkan selama masih draft.",
-    "loadFailed": "Journal Voucher gagal dimuat.",
-    "notEditable": "Journal Voucher ini sudah tidak bisa diubah."
+    "loadFailed": "Jurnal Umum gagal dimuat.",
+    "notEditable": "Jurnal Umum ini sudah tidak bisa diubah."
   },
   "detail": {
-    "title": "Detail Journal Voucher",
+    "title": "Detail Jurnal Umum",
     "subtitle": "Nomor {number}",
-    "loadFailed": "Detail Journal Voucher gagal dimuat.",
+    "loadFailed": "Detail Jurnal Umum gagal dimuat.",
     "sectionDocument": "Keterangan Dokumen",
     "sectionJournal": "Akun Jurnal",
     "sectionSource": "Dokumen Sumber",
@@ -143,7 +181,48 @@
     "approvedBy": "Disetujui penuh",
     "rejectedBy": "Ditolak",
     "cancelledBy": "Dibatalkan",
-    "close": "Tutup"
+    "close": "Tutup",
+    "branchName": "Nama cabang (Accurate)",
+    "approvalTitle": "Riwayat Approval",
+    "approvalEmpty": "Belum ada riwayat approval. Voucher ini belum diajukan.",
+    "approvalResetByRevision": "Tahapan approval disusun ulang saat voucher ini dikembalikan untuk revisi. Persetujuan putaran sebelumnya tercatat di Riwayat Revisi di bawah, dan tahapan baru dibuat begitu voucher diajukan ulang.",
+    "approve": {
+      "button": "Setujui",
+      "dialogTitle": "Setujui Jurnal Umum {number}?",
+      "dialogSubtitle": "Pastikan akun debit, akun kredit, dan nilai jurnalnya sudah benar sebelum menyetujui.",
+      "confirmButton": "Setujui",
+      "notesLabel": "Catatan (opsional)",
+      "notesPlaceholder": "Tulis catatan approval bila perlu",
+      "loading": "Menyimpan persetujuan...",
+      "success": "Jurnal Umum berhasil disetujui.",
+      "failed": "Jurnal Umum gagal disetujui."
+    },
+    "reject": {
+      "button": "Tolak",
+      "dialogTitle": "Tolak Jurnal Umum {number}?",
+      "dialogSubtitle": "Penolakan menghentikan seluruh proses approval voucher ini.",
+      "confirmButton": "Tolak",
+      "notesLabel": "Alasan penolakan",
+      "notesPlaceholder": "Jelaskan alasan penolakan",
+      "notesRequired": "Alasan penolakan wajib diisi.",
+      "loading": "Menyimpan penolakan...",
+      "success": "Jurnal Umum ditolak.",
+      "failed": "Jurnal Umum gagal ditolak."
+    },
+    "cancel": {
+      "button": "Batalkan",
+      "dialogTitle": "Batalkan Jurnal Umum {number}?",
+      "dialogSubtitle": "Jurnalnya akan dicabut dari Accurate Online, tetapi dokumennya tetap tersimpan di sini beserta alasan pembatalannya.",
+      "confirmButton": "Ya, batalkan",
+      "notesLabel": "Alasan pembatalan",
+      "notesPlaceholder": "Jelaskan alasan pembatalan",
+      "notesRequired": "Alasan pembatalan wajib diisi, minimal 3 huruf.",
+      "loading": "Membatalkan voucher...",
+      "success": "Jurnal Umum berhasil dibatalkan.",
+      "failed": "Jurnal Umum gagal dibatalkan."
+    },
+    "attachments": "Bukti dari dokumen sumber",
+    "attachmentProgress": "{sent} dari {total} sudah di Accurate"
   },
   "source": {
     "number": "Nomor dokumen",

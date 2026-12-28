@@ -38,6 +38,7 @@
       "status": "Status"
     },
     "notNumbered": "Belum bernomor",
+    "moreSources": "+{n} lainnya",
     "notInAccurate": "Isi terakhirnya belum masuk Accurate. Buka halaman ubahnya lalu tekan Simpan untuk mengirim ulang.",
     "menu": {
       "waitingMyApprovalBadge": "Menunggu approval Anda",
@@ -45,7 +46,8 @@
       "edit": "Ubah",
       "submit": "Ajukan",
       "print": "Cetak PDF",
-      "delete": "Hapus"
+      "delete": "Hapus",
+      "cancel": "Batalkan"
     },
     "print": {
       "dialogTitle": "Cetak {number}?",
@@ -66,7 +68,7 @@
     },
     "submit": {
       "confirmTitle": "Ajukan Other Payment ini?",
-      "confirmText": "{number} akan diteruskan ke penyetuju, dan sejak saat itu tidak bisa diubah lagi sampai ada yang mengembalikannya.",
+      "confirmText": "{number} akan diteruskan ke penyetuju dan tidak bisa diubah lagi, kecuali dikembalikan untuk revisi.",
       "confirmButton": "Ya, ajukan",
       "loading": "Mengajukan voucher...",
       "success": "Other Payment berhasil diajukan.",
@@ -79,11 +81,17 @@
       "loading": "Menghapus voucher dan dokumennya di Accurate...",
       "success": "Other Payment berhasil dihapus.",
       "failed": "Other Payment gagal dihapus."
+    },
+    "export": {
+      "button": "Export Excel",
+      "loading": "Menyiapkan file Excel Other Payment...",
+      "success": "Data Other Payment berhasil diexport.",
+      "failed": "Export data Other Payment gagal diproses."
     }
   },
   "create": {
     "title": "Buat Other Payment",
-    "subtitle": "Pilih dokumen yang akan dicairkan. Satu Other Payment mengangkat satu dokumen.",
+    "subtitle": "Pilih dokumen yang akan dicairkan lewat voucher ini.",
     "back": "Kembali ke daftar",
     "step1": {
       "title": "Department, Cabang & Jenis Dokumen",
@@ -91,7 +99,7 @@
       "label": "Jenis Dokumen",
       "branch": "Cabang",
       "department": "Department",
-      "filterHint": "Nomor dokumen yang muncul hanya dari department dan cabang ini. Seluruh dokumen dalam satu Other Payment harus sama ketiganya.",
+      "filterHint": "Nomor dokumen yang muncul hanya dari department dan cabang ini. Seluruh dokumen dalam satu Other Payment harus sama jenis, cabang, dan department-nya.",
       "autoFilled": "Terisi otomatis dari cakupan akun Anda.",
       "typeSingle": "Akun cabang hanya menerbitkan voucher untuk Petty Cash.",
       "typeLocked": "Terkunci karena sudah ada dokumen terpilih. Keluarkan dokumennya untuk berganti jenis.",
@@ -131,6 +139,7 @@
       "category": "Keterangan Transaksi",
       "amount": "Nilai Dokumen",
       "requester": "Pemohon",
+          "preparedBy": "Dibuat Oleh",
       "status": "Status Dokumen",
       "receivedAt": "Berkas Diterima",
       "scheduledPaymentDate": "Jadwal Pembayaran",
@@ -158,6 +167,7 @@
       "fields": {
         "cashBank": "Kas / Bank",
         "otherPaymentNumber": "Nomor Other Payment",
+        "otherPaymentNumberAuto": "Terbit otomatis saat disimpan",
         "date": "Tanggal",
         "checkNumber": "No Cek",
         "payee": "Penerima",
@@ -205,7 +215,7 @@
     "attachmentPending": "Belum lengkap",
     "approvalTitle": "Riwayat Approval",
     "approvalEmpty": "Belum ada riwayat approval. Voucher ini belum diajukan.",
-    "approvalResetByRevision": "Rantai approval disusun ulang saat voucher ini dikembalikan untuk revisi. Tanda tangan putaran sebelumnya tercatat pada Riwayat Revisi di bawah, dan rantai baru terbentuk begitu voucher diajukan ulang.",
+    "approvalResetByRevision": "Tahapan approval disusun ulang saat voucher ini dikembalikan untuk revisi. Persetujuan putaran sebelumnya tercatat di Riwayat Revisi di bawah, dan tahapan baru dibuat begitu voucher diajukan ulang.",
     "approve": {
       "button": "Setujui",
       "dialogTitle": "Setujui Other Payment {number}?",
@@ -228,6 +238,18 @@
       "loading": "Menyimpan penolakan...",
       "success": "Other Payment ditolak.",
       "failed": "Other Payment gagal ditolak."
+    },
+    "cancel": {
+      "button": "Batalkan",
+      "dialogTitle": "Batalkan Other Payment {number}?",
+      "dialogSubtitle": "Dokumennya akan dicabut dari Accurate Online, tetapi vouchernya tetap tersimpan di sini beserta alasan pembatalannya. FPU/Claim di dalamnya bisa dipakai voucher lain.",
+      "confirmButton": "Ya, batalkan",
+      "notesLabel": "Alasan pembatalan",
+      "notesPlaceholder": "Jelaskan alasan pembatalan",
+      "notesRequired": "Alasan pembatalan wajib diisi, minimal 3 huruf.",
+      "loading": "Membatalkan voucher...",
+      "success": "Other Payment berhasil dibatalkan.",
+      "failed": "Other Payment gagal dibatalkan."
     }
   },
   "edit": {

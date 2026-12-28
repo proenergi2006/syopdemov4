@@ -88,7 +88,7 @@
         },
         "items": {
             "sectionTitle": "Item List",
-            "sectionSubtitle": "Add and edit items through fullscreen mode.",
+            "sectionSubtitle": "Add and edit items in a full-screen view.",
             "addButton": "Manage Items",
             "resetButton": "Reset Items",
             "emptyAlert": "No items yet. Click \"{action}\" to add an item.",
@@ -108,7 +108,7 @@
         },
         "vendorSection": {
             "title": "Recommended Vendor",
-            "subtitle": "Optional, one purchase requisition may only select one recommended vendor.",
+            "subtitle": "Optional. A purchase requisition can have only one recommended vendor.",
             "taxStatusTitle": "Vendor Tax Status",
             "paymentType": "Payment Type",
             "top": "TOP",
@@ -249,7 +249,7 @@
             "cancelSuccessFallback": "Purchase Requisition \"{nomor}\" successfully cancelled.",
             "cancelFailedFallback": "Failed to cancel Purchase Requisition.",
             "submitConfirmTitle": "Submit Purchase Requisition?",
-            "submitConfirmText": "{nomor} will be sent for approval",
+            "submitConfirmText": "{nomor} will be submitted for approval.",
             "submitConfirmButton": "Yes, submit",
             "submitLoading": "Submitting Purchase Requisition...",
             "submitSuccessFallback": "Purchase Requisition submitted successfully.",

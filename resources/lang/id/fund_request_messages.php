@@ -47,6 +47,19 @@ return [
         'not_active_approver' => 'Hanya approver yang sedang memegang dokumen ini yang bisa mengembalikannya ke pemohon.',
         'only_in_progress' => 'Hanya dokumen yang sedang dalam proses approval yang bisa dikembalikan ke pemohon.',
         'only_received' => 'Hanya dokumen yang berkasnya baru diterima yang bisa dikembalikan ke pemohon. Dokumen yang sudah dibayarkan atau sudah selesai tidak bisa lagi.',
+
+        /*
+        | Pintu ketiga: Finance mengembalikannya sesudah approval tuntas.
+        |
+        | Kalimatnya tidak menyebut "proses approval" sama sekali, dan itu
+        | disengaja -- pada pintu ini approvalnya memang sudah selesai, dan
+        | menyebutnya hanya membuat yang membacanya mengira dokumennya
+        | tersangkut di tempat yang salah.
+        */
+        'only_finance_stage' => 'Hanya Realisasi yang sudah disetujui dan prosesnya di Finance belum tuntas yang bisa dikembalikan ke pemohon.',
+        'success_finance' => 'Dokumen dikembalikan ke pemohon untuk diperbaiki. Pengajuan ulangnya langsung kembali ke Finance, tanpa melewati approval lagi.',
+        'success_finance_with_receipt' => 'Dokumen dikembalikan ke pemohon untuk diperbaiki. Penerimaan berkasnya ikut ditarik, dan pengajuan ulangnya langsung kembali ke Finance tanpa melewati approval lagi.',
+        'resubmit_success_finance' => 'Dokumen revisi ke-:number berhasil diajukan ulang dan langsung kembali ke Finance, tanpa melewati approval lagi.',
         'reason_required' => 'Alasan pengembalian wajib diisi, minimal 3 karakter. Pemohon yang menerima dokumennya kembali tanpa penjelasan tidak punya cara menebak mana yang harus diperbaiki.',
         'already_open' => 'Dokumen ini sudah berada di tangan pemohon untuk direvisi.',
         'limit_reached' => 'Dokumen ini sudah direvisi :max kali, yaitu batas yang berlaku. Yang tersisa adalah menyetujui atau menolaknya.',

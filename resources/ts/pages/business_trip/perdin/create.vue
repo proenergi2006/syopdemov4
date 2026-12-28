@@ -596,7 +596,7 @@ onMounted(() => {
 <template>
   <section>
     <VAlert
-      v-if="!canCreate"
+      v-if="permissionStore.isLoaded && !canCreate"
       type="warning"
       variant="tonal"
     >

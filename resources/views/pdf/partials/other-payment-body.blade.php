@@ -26,7 +26,19 @@
     |--------------------------------------------------------------------------
     */
 
-    $bahasaCetak = in_array($bahasa ?? 'id', ['id', 'en'], true) ? $bahasa : 'id';
+    /*
+    | Bakunya DIHITUNG LEBIH DULU, baru diperiksa.
+    |
+    | Bentuk ringkas "in_array($bahasa ?? 'id', ...) ? $bahasa : 'id'" terlihat
+    | benar dan tidak: kalau $bahasa memang tidak dikirim, yang diperiksa
+    | adalah 'id' -- lolos -- lalu yang DIPAKAI tetap $bahasa yang null, dan
+    | trans() dengan locale null jatuh ke locale aplikasi. Pada akun
+    | berbahasa Inggris, cetakan yang tidak menyebut bahasa sama sekali
+    | keluar seluruhnya berbahasa Inggris, bukan Indonesia seperti yang
+    | dimaksud baris ini.
+    */
+    $bahasaCetak = $bahasa ?? 'id';
+    $bahasaCetak = in_array($bahasaCetak, ['id', 'en'], true) ? $bahasaCetak : 'id';
 
     $teks = static fn (string $kunci, array $ganti = []): string =>
         (string) trans('other_payment_print.' . $kunci, $ganti, $bahasaCetak);
@@ -121,25 +133,11 @@
             </tr>
 
             {{--
-                Dibayar Dari dan Dibayarkan Kepada: dua baris pertama pada
-                voucher kertasnya, dan dua hal pertama yang diperiksa orang
-                bank. Ditaruh setinggi mungkin dengan alasan yang sama.
+                "Dibayar Dari" dan "Dibayarkan Kepada" DICABUT 21 Des 2026 atas
+                permintaan pemilik sistem, di kedua bahasa. Kolomnya sendiri
+                tetap ada di basis data dan tetap dikirim ke Accurate -- yang
+                hilang hanya penyebutannya di kertas ini.
             --}}
-            <tr>
-                <td class="info-label">{{ $teks('paid_from') }}</td>
-                <td class="info-separator">:</td>
-                <td class="info-value">
-                    {{ $isiAtauStrip(trim(
-                        ($otherPayment->cash_bank_account_name ?: '')
-                        . ($otherPayment->cash_bank_account_no ? ' (' . $otherPayment->cash_bank_account_no . ')' : '')
-                    )) }}
-                </td>
-
-                <td class="info-label">{{ $teks('payee') }}</td>
-                <td class="info-separator">:</td>
-                <td class="info-value">{{ $isiAtauStrip($otherPayment->payee) }}</td>
-            </tr>
-
             <tr>
                 <td class="info-label">{{ $teks('branch') }}</td>
                 <td class="info-separator">:</td>

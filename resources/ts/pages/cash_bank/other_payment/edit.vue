@@ -13,6 +13,8 @@ import {
   showWarningToast,
 } from '@/utils/alert'
 import { getApiErrorMessage } from '@/utils/apiHelper'
+import { ringkasanDokumenSumber } from '@/utils/otherPaymentSourceSummary'
+import type { KolomRingkasan } from '@/utils/otherPaymentSourceSummary'
 import { usePermissionStore } from '@/stores/permission'
 import { formatAngka, formatUang } from '@/utils/numberFormatter'
 
@@ -52,6 +54,19 @@ interface Lampiran {
 
 interface DokumenItem {
   no: number
+
+  /*
+   * Penanda kelompok baris. Hanya terisi pada dokumen yang barisnya
+   * berkelompok -- petty cash memecah rinciannya sampai ke item claim, dan
+   * tanpa ini yang memilih akun untuk baris ke-5 tidak punya cara tahu item
+   * itu milik claim yang mana. Pada FPU dan Claim keempatnya null, dan layar
+   * tidak menggambar kepala kelompok apa pun.
+   */
+  group_key: number | null
+  group_number: string | null
+  group_subject: string | null
+  group_amount: number | null
+
   date: string | null
   description: string | null
   qty: number | null
@@ -96,6 +111,16 @@ interface DokumenRincian {
   requester: string | null
   received_at: string | null
   scheduled_payment_date: string | null
+
+  /*
+   * Kolom mana yang BERARTI bagi jenis dokumen ini, dari config di server.
+   * Kosong atau tidak dikirim berarti daftar penuh.
+   */
+  detail_fields?: string[] | null
+
+  /* Penyiap formulir, hanya terisi bila ia bukan pemohonnya sendiri. */
+  prepared_by?: string | null
+
   items: DokumenItem[]
 }
 
@@ -411,7 +436,6 @@ onBeforeUnmount(() => {
 */
 const form = reactive({
   kasBank: null as KasBank | null,
-  otherPaymentNumber: '',
   date: null as string | null,
   checkNumber: '',
   payee: '',
@@ -916,7 +940,6 @@ const pulihkanSumberDari = (sumber: OtherPaymentDetail): void => {
 }
 
 const isiFormulirDari = (sumber: OtherPaymentDetail): void => {
-  form.otherPaymentNumber = sumber.other_payment_number ?? ''
   form.date = sumber.date ?? null
   form.notes = sumber.notes ?? ''
   form.checkNumber = sumber.check_number ?? ''
@@ -1025,21 +1048,14 @@ const isiAtauStrip = (nilai: string | null | undefined): string =>
 /*
 | Ringkasan satu dokumen untuk isi accordion.
 |
-| Disusun sebagai daftar pasangan label-nilai, bukan ditulis satu per satu
-| di markup: isinya sama untuk setiap dokumen, dan menuliskannya berulang
-| berarti sepuluh tempat yang harus diubah setiap kali satu kolom ditambah.
+| Kolom mana yang ditampilkan datang dari server (detail_fields), bukan
+| ditetapkan di sini: petty cash tidak mengenal keterangan transaksi, berkas
+| diterima, maupun jadwal pembayaran. Penyusunnya dipakai bersama oleh
+| halaman buat, ubah, dan modal detail -- yang memeriksa voucher membaca
+| kolom yang sama di tempat yang sama.
 */
-const ringkasanDokumen = (r: DokumenRincian): Array<{ label: string; nilai: string }> => [
-  { label: t('other_payment.create.detail.date'), nilai: tanggal(r.date) },
-  { label: t('other_payment.create.detail.subject'), nilai: isiAtauStrip(r.subject) },
-  { label: t('other_payment.create.detail.branch'), nilai: isiAtauStrip(r.branch) },
-  { label: t('other_payment.create.detail.department'), nilai: isiAtauStrip(r.department) },
-  { label: t('other_payment.create.detail.category'), nilai: isiAtauStrip(r.transaction_category) },
-  { label: t('other_payment.create.detail.requester'), nilai: isiAtauStrip(r.requester) },
-  { label: t('other_payment.create.detail.receivedAt'), nilai: tanggal(r.received_at) },
-  { label: t('other_payment.create.detail.scheduledPaymentDate'), nilai: tanggal(r.scheduled_payment_date) },
-  { label: t('other_payment.create.detail.amount'), nilai: rupiah(r.total_amount) },
-]
+const ringkasanDokumen = (r: DokumenRincian): KolomRingkasan[] =>
+  ringkasanDokumenSumber(r, { t, tanggal, rupiah, isiAtauStrip })
 
 /*
 | Sama persis dengan halaman daftar: status yang belum punya terjemahan
@@ -1074,6 +1090,15 @@ const jumlahKelompok = (k: { items: DokumenItem[] }): number =>
 
 const adaKolomQty = computed<boolean>(() =>
   kelompokItem.value.some(k => k.items.some(i => i.qty !== null || i.unit_price !== null)))
+
+/*
+| Jumlah kolom tabel rincian, dipakai kepala kelompok yang membentang.
+|
+| Dihitung, bukan ditulis angkanya: kolom Qty dan Harga Satuan muncul hanya
+| bila ada dokumen yang memakainya, dan colspan yang keliru membuat barisnya
+| meleset dari lebar tabelnya.
+*/
+const jumlahKolomItem = computed<number>(() => (adaKolomQty.value ? 9 : 7))
 
 const daftarItem = computed<DokumenItem[]>(() =>
   kelompokItem.value.flatMap(k => k.items))
@@ -1174,7 +1199,6 @@ const simpan = async (): Promise<void> => {
     const { data } = await axios.put(
       `${ENDPOINT}/${encodeURIComponent(publicId.value)}`,
       {
-        other_payment_number: form.otherPaymentNumber,
         date: form.date,
 
         cash_bank_account_no: form.kasBank?.id ?? null,
@@ -1698,7 +1722,7 @@ onMounted(async () => {
                     <VRow v-else>
                       <VCol
                         v-for="kolom in ringkasanDokumen(dok.detail)"
-                        :key="kolom.label"
+                        :key="kolom.key"
                         cols="12"
                         md="4"
                       >
@@ -1845,12 +1869,16 @@ onMounted(async () => {
                     cols="12"
                     md="4"
                   >
+                    <!--
+                      Nomor yang sudah terbit, dan tidak lagi bisa disunting.
+                      Ia sudah terlanjur ada di Accurate, di email approver,
+                      dan di berkas fisik Finance sejak draft ini disimpan.
+                    -->
                     <VTextField
-                      v-model="form.otherPaymentNumber"
+                      :model-value="otherPayment?.other_payment_number ?? null"
                       density="comfortable"
-                      :disabled="terkunci"
-                      :label="labelWajib('other_payment.create.voucher.fields.otherPaymentNumber')"
-                      :rules="[wajibIsi]"
+                      readonly
+                      :label="t('other_payment.create.voucher.fields.otherPaymentNumber')"
                     />
                   </VCol>
 
@@ -2037,19 +2065,23 @@ onMounted(async () => {
                     >
                       <thead>
                         <tr>
-                          <th style="inline-size: 48px;">
+                          <th style="inline-size: 44px;">
                             {{ t('other_payment.create.items.columns.no') }}
                           </th>
-                          <th style="inline-size: 120px;">
+                          <th style="inline-size: 108px;">
                             {{ t('other_payment.create.items.columns.date') }}
                           </th>
-                          <th>{{ t('other_payment.create.items.columns.description') }}</th>
-                          <th>{{ t('other_payment.create.items.columns.category') }}</th>
+                          <th style="min-inline-size: 240px;">
+                            {{ t('other_payment.create.items.columns.description') }}
+                          </th>
+                          <th style="min-inline-size: 150px;">
+                            {{ t('other_payment.create.items.columns.category') }}
+                          </th>
 
                           <th
                             v-if="adaKolomQty"
                             class="text-end"
-                            style="inline-size: 90px;"
+                            style="inline-size: 72px;"
                           >
                             {{ t('other_payment.create.items.columns.qty') }}
                           </th>
@@ -2057,19 +2089,19 @@ onMounted(async () => {
                           <th
                             v-if="adaKolomQty"
                             class="text-end"
-                            style="inline-size: 140px;"
+                            style="inline-size: 120px;"
                           >
                             {{ t('other_payment.create.items.columns.unitPrice') }}
                           </th>
 
                           <th
                             class="text-end"
-                            style="inline-size: 150px;"
+                            style="inline-size: 132px;"
                           >
                             {{ t('other_payment.create.items.columns.amount') }}
                           </th>
 
-                          <th style="inline-size: 280px;">
+                          <th style="min-inline-size: 248px;">
                             {{ t('other_payment.create.items.columns.account') }}
                             <span class="text-error">*</span>
                           </th>
@@ -2081,166 +2113,210 @@ onMounted(async () => {
                       </thead>
 
                       <tbody>
-                        <tr
-                          v-for="item in kelompok.items"
+                        <template
+                          v-for="(item, urutanItem) in kelompok.items"
                           :key="`${kelompok.public_id}-${item.no}`"
                         >
-                          <td class="text-medium-emphasis">
-                            {{ item.no }}
-                          </td>
-
-                          <td class="text-no-wrap">
-                            {{ tanggal(item.date) }}
-                          </td>
-
-                          <td class="text-wrap">
-                            {{ isiAtauStrip(item.description) }}
-                          </td>
-
-                          <td>{{ isiAtauStrip(item.category) }}</td>
-
-                          <td
-                            v-if="adaKolomQty"
-                            class="text-end text-no-wrap"
-                          >
-                            {{ item.qty === null ? t('other_payment.create.detail.empty') : angka(item.qty) }}
-                          </td>
-
-                          <td
-                            v-if="adaKolomQty"
-                            class="text-end text-no-wrap"
-                          >
-                            {{ item.unit_price === null ? t('other_payment.create.detail.empty') : rupiah(item.unit_price) }}
-                          </td>
-
-                          <td class="text-end text-no-wrap font-weight-medium">
-                            {{ rupiah(item.amount) }}
-                          </td>
-
                           <!--
-                            Dikunci "<public_id>:<nomor baris>" -- lihat
-                            keterangan pada akunPerItem. Nomor baris saja
-                            akan membuat pilihan dokumen kedua menimpa
-                            pilihan dokumen pertama.
+                            Kepala kelompok: satu claim, lalu item-itemnya di bawahnya.
+
+                            Petty cash memecah rinciannya sampai ke item claim supaya tiap
+                            item bisa dibebankan ke akun Accurate-nya sendiri. Tanpa kepala
+                            ini nomor claimnya harus ikut ditulis pada setiap uraian baris --
+                            kolom Keterangan jadi melebar oleh nomor yang berulang, dan yang
+                            membacanya tetap harus mencocokkan sendiri baris mana milik claim
+                            mana.
+
+                            Dokumen yang barisnya tidak berkelompok (FPU, Claim) mengirim
+                            group_key null, jadi baris ini tidak pernah tergambar di sana.
                           -->
-                          <td>
-                            <VAutocomplete
-                              :model-value="akunPerItem[kunciItem(kelompok.public_id, item.no)] ?? null"
-                              :items="akunList"
-                              :loading="akunLoading"
-                              item-title="text"
-                              return-object
-                              density="compact"
-                              hide-details="auto"
-                              variant="outlined"
-                              :rules="[wajibIsi]"
-                              :disabled="terkunci"
-                              :label="t('other_payment.create.items.columns.account')"
-                              :menu-props="{ maxHeight: 300, attach: 'body', location: 'bottom', offset: 4 }"
-                              no-filter
-                              @update:search="cariAkun"
-                              @update:model-value="(nilai) => {
-                                akunPerItem = {
-                                  ...akunPerItem,
-                                  [kunciItem(kelompok.public_id, item.no)]: nilai,
-                                }
-                              }"
+                          <tr
+                            v-if="item.group_key !== null && item.group_key !== (kelompok.items[urutanItem - 1]?.group_key ?? null)"
+                            class="other-payment-item-group"
+                          >
+                            <td :colspan="jumlahKolomItem">
+                              <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                                <div class="d-flex align-center flex-wrap gap-2 min-width-0">
+                                  <VIcon
+                                    icon="tabler-file-text"
+                                    size="14"
+                                    class="text-medium-emphasis"
+                                  />
+
+                                  <span class="font-weight-medium">{{ item.group_number || '-' }}</span>
+
+                                  <span
+                                    v-if="item.group_subject"
+                                    class="text-medium-emphasis"
+                                  >{{ item.group_subject }}</span>
+                                </div>
+
+                                <span
+                                  v-if="item.group_amount !== null"
+                                  class="font-weight-medium text-no-wrap"
+                                >{{ rupiah(item.group_amount) }}</span>
+                              </div>
+                            </td>
+                          </tr>
+
+                          <tr>
+                            <td class="text-medium-emphasis">
+                              {{ item.no }}
+                            </td>
+
+                            <td class="text-no-wrap">
+                              {{ tanggal(item.date) }}
+                            </td>
+
+                            <td class="text-wrap">
+                              {{ isiAtauStrip(item.description) }}
+                            </td>
+
+                            <td>{{ isiAtauStrip(item.category) }}</td>
+
+                            <td
+                              v-if="adaKolomQty"
+                              class="text-end text-no-wrap"
                             >
-                              <template #prepend-item>
-                                <div
-                                  v-if="akunLoading"
-                                  class="pa-2"
+                              {{ item.qty === null ? t('other_payment.create.detail.empty') : angka(item.qty) }}
+                            </td>
+
+                            <td
+                              v-if="adaKolomQty"
+                              class="text-end text-no-wrap"
+                            >
+                              {{ item.unit_price === null ? t('other_payment.create.detail.empty') : rupiah(item.unit_price) }}
+                            </td>
+
+                            <td class="text-end text-no-wrap font-weight-medium">
+                              {{ rupiah(item.amount) }}
+                            </td>
+
+                            <!--
+                              Dikunci "<public_id>:<nomor baris>" -- lihat
+                              keterangan pada akunPerItem. Nomor baris saja
+                              akan membuat pilihan dokumen kedua menimpa
+                              pilihan dokumen pertama.
+                            -->
+                            <td>
+                              <VAutocomplete
+                                :model-value="akunPerItem[kunciItem(kelompok.public_id, item.no)] ?? null"
+                                :items="akunList"
+                                :loading="akunLoading"
+                                item-title="text"
+                                return-object
+                                density="compact"
+                                hide-details="auto"
+                                variant="outlined"
+                                :rules="[wajibIsi]"
+                                :disabled="terkunci"
+                                :label="t('other_payment.create.items.columns.account')"
+                                :menu-props="{ maxHeight: 300, attach: 'body', location: 'bottom', offset: 4 }"
+                                no-filter
+                                @update:search="cariAkun"
+                                @update:model-value="(nilai) => {
+                                  akunPerItem = {
+                                    ...akunPerItem,
+                                    [kunciItem(kelompok.public_id, item.no)]: nilai,
+                                  }
+                                }"
+                              >
+                                <template #prepend-item>
+                                  <div
+                                    v-if="akunLoading"
+                                    class="pa-2"
+                                  >
+                                    <VProgressLinear
+                                      indeterminate
+                                      color="primary"
+                                    />
+
+                                    <div class="text-caption mt-1 text-center">
+                                      {{ t('other_payment.create.items.accountLoading') }}
+                                    </div>
+                                  </div>
+                                </template>
+
+                                <template #no-data>
+                                  <div class="pa-3 text-center text-body-2">
+                                    <span v-if="akunLoading">
+                                      {{ t('other_payment.create.items.accountLoading') }}
+                                    </span>
+
+                                    <span v-else>
+                                      {{ t('other_payment.create.items.accountEmpty') }}
+                                    </span>
+                                  </div>
+                                </template>
+
+                                <template #item="{ props: itemProps, item: akun }">
+                                  <VListItem v-bind="itemProps">
+                                    <template #subtitle>
+                                      {{ akun.raw?.id ?? '-' }}
+                                    </template>
+                                  </VListItem>
+                                </template>
+
+                                <!-- Muncul hanya bila pengambilan terakhir gagal. -->
+                                <template #append-inner>
+                                  <VBtn
+                                    v-if="akunGagal"
+                                    icon
+                                    size="x-small"
+                                    variant="text"
+                                    color="error"
+                                    :loading="akunLoading"
+                                    :title="t('other_payment.create.items.accountReload')"
+                                    @click.stop="muatUlangAkun"
+                                  >
+                                    <VIcon icon="tabler-refresh" />
+                                  </VBtn>
+                                </template>
+                              </VAutocomplete>
+                            </td>
+
+                            <!--
+                              Bukti milik baris ini, dibuka di tab baru. Tidak
+                              ditampilkan sebagai pratinjau: satu voucher bisa
+                              memegang puluhan baris, dan puluhan gambar yang
+                              dimuat sekaligus membuat halaman ini berat tanpa
+                              ada yang meminta.
+                            -->
+                            <td>
+                              <div
+                                v-if="(item.attachments || []).length"
+                                class="d-flex flex-column gap-1"
+                              >
+                                <a
+                                  v-for="berkas in item.attachments"
+                                  :key="`lampiran-${kelompok.public_id}-${item.no}-${berkas.id}`"
+                                  class="other-payment-item-file"
+                                  :href="berkas.url || undefined"
+                                  target="_blank"
+                                  rel="noopener noreferrer"
                                 >
-                                  <VProgressLinear
-                                    indeterminate
+                                  <VIcon
+                                    :icon="ikonLampiran(berkas.mime_type)"
+                                    size="16"
                                     color="primary"
                                   />
 
-                                  <div class="text-caption mt-1 text-center">
-                                    {{ t('other_payment.create.items.accountLoading') }}
-                                  </div>
-                                </div>
-                              </template>
-
-                              <template #no-data>
-                                <div class="pa-3 text-center text-body-2">
-                                  <span v-if="akunLoading">
-                                    {{ t('other_payment.create.items.accountLoading') }}
+                                  <span
+                                    class="other-payment-item-file-name"
+                                    :title="berkas.original_filename || berkas.filename || ''"
+                                  >
+                                    {{ berkas.original_filename || berkas.filename }}
                                   </span>
+                                </a>
+                              </div>
 
-                                  <span v-else>
-                                    {{ t('other_payment.create.items.accountEmpty') }}
-                                  </span>
-                                </div>
-                              </template>
-
-                              <template #item="{ props: itemProps, item: akun }">
-                                <VListItem v-bind="itemProps">
-                                  <template #subtitle>
-                                    {{ akun.raw?.id ?? '-' }}
-                                  </template>
-                                </VListItem>
-                              </template>
-
-                              <!-- Muncul hanya bila pengambilan terakhir gagal. -->
-                              <template #append-inner>
-                                <VBtn
-                                  v-if="akunGagal"
-                                  icon
-                                  size="x-small"
-                                  variant="text"
-                                  color="error"
-                                  :loading="akunLoading"
-                                  :title="t('other_payment.create.items.accountReload')"
-                                  @click.stop="muatUlangAkun"
-                                >
-                                  <VIcon icon="tabler-refresh" />
-                                </VBtn>
-                              </template>
-                            </VAutocomplete>
-                          </td>
-
-                          <!--
-                            Bukti milik baris ini, dibuka di tab baru. Tidak
-                            ditampilkan sebagai pratinjau: satu voucher bisa
-                            memegang puluhan baris, dan puluhan gambar yang
-                            dimuat sekaligus membuat halaman ini berat tanpa
-                            ada yang meminta.
-                          -->
-                          <td>
-                            <div
-                              v-if="(item.attachments || []).length"
-                              class="d-flex flex-column gap-1"
-                            >
-                              <a
-                                v-for="berkas in item.attachments"
-                                :key="`lampiran-${kelompok.public_id}-${item.no}-${berkas.id}`"
-                                class="other-payment-item-file"
-                                :href="berkas.url || undefined"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                <VIcon
-                                  :icon="ikonLampiran(berkas.mime_type)"
-                                  size="16"
-                                  color="primary"
-                                />
-
-                                <span
-                                  class="other-payment-item-file-name"
-                                  :title="berkas.original_filename || berkas.filename || ''"
-                                >
-                                  {{ berkas.original_filename || berkas.filename }}
-                                </span>
-                              </a>
-                            </div>
-
-                            <span
-                              v-else
-                              class="text-disabled"
-                            >-</span>
-                          </td>
-                        </tr>
+                              <span
+                                v-else
+                                class="text-disabled"
+                              >-</span>
+                            </td>
+                          </tr>
+                        </template>
                       </tbody>
                       <tfoot>
                         <tr class="other-payment-item-foot">
@@ -2333,6 +2409,83 @@ onMounted(async () => {
 </template>
 
 <style lang="scss" scoped>
+/*
+|--------------------------------------------------------------------------
+| Tabel rincian item
+|--------------------------------------------------------------------------
+| Bentuknya disamakan dengan tabel rincian di halaman buat dan di modal
+| detail: satu hal yang sama tidak boleh tampil berbeda di tiga layar.
+|
+| KOLOM LENTUR MEMAKAI min-inline-size, BUKAN LEBAR TETAP.
+|
+| Dulu Keterangan dan Kategori sama-sama tanpa lebar, sementara lima kolom
+| lain dipatok. Keduanya lalu berbagi sisa ruang rata-rata -- pada kartu
+| selebar seribu piksel masing-masing hanya kebagian seratus sekian, jadi
+| uraian sepanjang satu kalimat pecah menjadi lima baris sementara barisnya
+| sendiri hanya berisi satu angka. Tinggi antarbaris jadi jauh berbeda
+| padahal isinya setara.
+|
+| Dengan batas bawah, kolomnya melar bila ruangnya ada dan tabelnya
+| menggulung mendatar bila tidak -- yang menggulung hanya tabelnya, bukan
+| halamannya.
+*/
+.other-payment-item-table {
+  overflow: hidden;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 10px;
+}
+
+.other-payment-item-table :deep(thead th) {
+  background: rgba(var(--v-theme-on-surface), 4%);
+  font-size: 0.7rem !important;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/*
+| Rata atas, bukan rata tengah.
+|
+| Begitu satu sel memuat dua baris atau lebih, sel tetangganya yang hanya
+| berisi satu angka melayang di tengah dan tidak lagi sejajar dengan awal
+| uraiannya. Yang menelusuri satu baris ke kanan kehilangan garis bacanya.
+*/
+.other-payment-item-table :deep(tbody td) {
+  line-height: 1.45;
+  padding-block: 12px;
+  vertical-align: top;
+}
+
+/*
+| Garis selang-seling, sama seperti di modal detail: mata yang menelusuri
+| satu baris ke kanan mudah tergelincir ke baris di bawahnya, terutama pada
+| kolom nominal yang semuanya berbentuk serupa.
+*/
+.other-payment-item-table :deep(tbody tr:nth-child(even)) {
+  background: rgba(var(--v-theme-on-surface), 2%);
+}
+
+/*
+| Kepala kelompok: satu claim, lalu item-itemnya.
+|
+| Latarnya lebih pekat daripada garis selang-seling dan garis atasnya tegas,
+| supaya ia terbaca sebagai PEMBATAS antar claim -- bukan sebagai baris
+| rincian yang kebetulan isinya lain. Tanpa itu, pada tabel yang panjang
+| orang akan mengira ia salah satu item juga.
+*/
+.other-payment-item-table :deep(tbody tr.other-payment-item-group td) {
+  background: rgba(var(--v-theme-on-surface), 6%);
+  border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  font-size: 0.8rem;
+  padding-block: 8px;
+  vertical-align: middle;
+}
+
+/* Claim pertama tidak perlu garis pemisah -- di atasnya sudah kepala tabel. */
+.other-payment-item-table :deep(tbody tr.other-payment-item-group:first-child td) {
+  border-block-start: 0;
+}
+
 /*
 | Kaki tabel dibedakan dari barisnya: latar tipis, dan garis atas yang lebih
 | tegas pada baris jumlah seluruhnya.

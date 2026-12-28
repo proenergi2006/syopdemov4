@@ -67,6 +67,13 @@ return [
         'failed' => 'The rejection could not be processed.',
     ],
 
+    'finance_reject' => [
+        'forbidden' => 'You do not have access to reject claims at the finance stage.',
+        'wrong_status' => 'Only approved claims that have not been paid can be rejected at the finance stage.',
+        'success' => 'Claim rejected successfully.',
+        'failed' => 'The rejection could not be processed.',
+    ],
+
     'receive' => [
         'forbidden' => 'You do not have access to receive claims.',
         'only_approved' => 'Only approved claims can be marked as received.',

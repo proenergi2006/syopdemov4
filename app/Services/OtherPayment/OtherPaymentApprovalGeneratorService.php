@@ -207,6 +207,43 @@ class OtherPaymentApprovalGeneratorService
                 ? OtherPaymentApproval::STATUS_WAITING
                 : OtherPaymentApproval::STATUS_PENDING;
 
+            /*
+            | STEP PEMOHON
+            |
+            | Dicairkan menjadi baris USER di sini juga, persis seperti
+            | DEPARTMENT dan scope cabang: tidak ada satu pun pembaca di hilir
+            | -- persetujuan, notifikasi, cetakan, badge -- yang perlu mengenal
+            | tipe ini.
+            |
+            | SCOPE DAN MODE DIABAIKAN, dan keduanya disengaja.
+            |
+            | Scope cabang tidak punya arti: pemohonnya sudah satu orang
+            | tertentu, bukan daftar yang perlu disaring cabangnya. Menyaringnya
+            | lagi hanya bisa menghasilkan step kosong.
+            |
+            | Mode DIPAKSA ANY sebab dua baris yang mungkin lahir di sini --
+            | pemohon dan penyiap formulirnya -- bukan dua penyetuju yang
+            | berbeda, melainkan SATU meja dengan dua orang yang boleh
+            | mendudukinya. ALL akan menuntut keduanya menandatangani, dan
+            | perwakilan justru jadi tidak berarti: pemohon yang sedang cuti
+            | tetap harus hadir.
+            */
+            if ($tipe === ApprovalFlowStep::APPROVER_TYPE_REQUESTER) {
+                $this->simpanSnapshotUser(
+                    $otherPayment,
+                    $approvalFlow,
+                    $flowStep,
+                    $this->penyetujuPemohon($otherPayment, $flowStep),
+                    $stepOrder,
+                    OtherPaymentApproval::APPROVAL_MODE_ANY,
+                    $status,
+                    $kunciSnapshot,
+                    $jumlahPerStep,
+                );
+
+                continue;
+            }
+
             /* SAME_BRANCH: approver hanya berlaku bila cabang akunnya sama. */
             if ($scope === ApprovalFlowStep::APPROVER_SCOPE_SAME_BRANCH) {
                 $this->simpanSnapshotUser(
@@ -377,6 +414,88 @@ class OtherPaymentApprovalGeneratorService
     | barisnya tersimpan.
     |--------------------------------------------------------------------------
     */
+    /*
+    |--------------------------------------------------------------------------
+    | Pemohon dokumen sumber, untuk step bertipe REQUESTER
+    |--------------------------------------------------------------------------
+    | TEPAT SATU DOKUMEN SUMBER, dan pembatasan ini bukan penyederhanaan
+    | malas.
+    |
+    | Persetujuan pemohon di step ini sekaligus menjalankan aksi miliknya --
+    | pada petty cash, menyatakan uangnya diterima. Voucher yang merangkum
+    | dua petty cash dari dua pemohon akan membuat satu tanda tangan
+    | mencairkan uang orang lain: Merry menyetujui, lalu uang Radieta ikut
+    | dinyatakan sudah diambil, tanpa Radieta menyentuh apa pun.
+    |
+    | Mode ALL tidak menyelamatkannya. Ia memang akan menuntut kedua pemohon
+    | menandatangani, tetapi sekaligus mematikan perwakilan -- baris wakil
+    | ikut jadi baris yang wajib setuju, bukan pengganti.
+    |
+    | Jadi yang ditegakkan di sini adalah asumsi yang memang sudah dipegang
+    | sejak awal: satu voucher petty cash menanggung satu dokumen. Ditolak di
+    | muka, saat dokumennya diajukan, bukan belakangan saat ada yang bertanya
+    | kenapa uangnya sudah tercatat keluar.
+    |
+    | Voucher berisi BANYAK dokumen tetap sah sepenuhnya -- selama alurnya
+    | tidak memakai step pemohon.
+    |
+    | @return Collection<int, User>
+    |--------------------------------------------------------------------------
+    */
+    private function penyetujuPemohon(
+        OtherPayment $otherPayment,
+        ApprovalFlowStep $flowStep,
+    ): Collection {
+        $sumber = $otherPayment->sources()
+            ->whereNull('released_at')
+            ->get(['document_type', 'source_id']);
+
+        if ($sumber->count() !== 1) {
+            throw ValidationException::withMessages([
+                'approval_flow' => [__('other_payment_messages.approval_requester_needs_single_source', [
+                    'step' => $flowStep->label ?? '-',
+                    'count' => $sumber->count(),
+                ])],
+            ]);
+        }
+
+        $baris = $sumber->first();
+        $kode = strtoupper(trim((string) $baris->document_type));
+
+        $registry = app(OtherPaymentSourceRegistry::class);
+
+        if (!$registry->has($kode)) {
+            throw ValidationException::withMessages([
+                'approval_flow' => [__('other_payment_messages.approval_requester_unknown_source', [
+                    'step' => $flowStep->label ?? '-',
+                    'type' => $kode ?: '-',
+                ])],
+            ]);
+        }
+
+        $dokumen = $registry->cari($kode, (int) $baris->source_id);
+
+        if (!$dokumen) {
+            throw ValidationException::withMessages([
+                'approval_flow' => [__('other_payment_messages.approval_requester_source_missing', [
+                    'step' => $flowStep->label ?? '-',
+                ])],
+            ]);
+        }
+
+        $kandidat = $registry->penyetujuPemohon($kode, $dokumen);
+
+        if ($kandidat->isEmpty()) {
+            throw ValidationException::withMessages([
+                'approval_flow' => [__('other_payment_messages.approval_requester_not_found', [
+                    'step' => $flowStep->label ?? '-',
+                ])],
+            ]);
+        }
+
+        return $kandidat;
+    }
+
     private function simpanSnapshotUser(
         OtherPayment $otherPayment,
         ApprovalFlow $approvalFlow,
@@ -638,6 +757,25 @@ class OtherPaymentApprovalGeneratorService
             ApprovalFlow::DOCUMENT_TYPE_OTHER_PAYMENT,
         );
 
+        /*
+        | Sakelar ketiga: "Pakai Jenis Dokumen Sumber".
+        |
+        | Pencairan atas Petty Cash dan atas FPU/Claim melewati meja yang
+        | berbeda, padahal keduanya terbit sebagai Other Payment. Selama
+        | sakelar ini MATI, kriterianya tidak disentuh sama sekali dan
+        | pencocokannya persis seperti sebelum kolomnya ada.
+        */
+        $pakaiJenisSumber = $aturanDokumen->usesSourceType(
+            ApprovalFlow::DOCUMENT_TYPE_OTHER_PAYMENT,
+        );
+
+        /*
+        | BOLEH KOSONG: voucher tanpa sumber, atau voucher lama bersumber
+        | campur. Keduanya hanya cocok dengan alur "berlaku semua sumber" --
+        | lihat blok jenis sumber di bawah.
+        */
+        $jenisSumber = $otherPayment->sourceDocumentType();
+
         $areaType = $otherPayment->getApprovalAreaType();
 
         /*
@@ -669,6 +807,8 @@ class OtherPaymentApprovalGeneratorService
             'total_amount' => $totalAmount,
             'pakai_matriks' => $pakaiMatriks,
             'pakai_kategori' => $pakaiKategori,
+            'pakai_jenis_sumber' => $pakaiJenisSumber,
+            'source_document_type' => $jenisSumber,
         ]);
 
         $flow = ApprovalFlow::query()
@@ -741,6 +881,28 @@ class OtherPaymentApprovalGeneratorService
                 });
             })
 
+            /*
+            | Jenis dokumen sumber: alur yang tidak dibatasi (NULL) cocok
+            | untuk sumber apa pun, dan ia WAJIB tetap cocok -- itulah jaring
+            | bagi voucher tanpa sumber maupun yang bersumber campur.
+            |
+            | Voucher yang jenisnya diketahui boleh jatuh ke alur khusus
+            | jenisnya, atau ke alur NULL bila yang khusus belum dibuat.
+            | Yang khusus menang; urutannya ada di bawah.
+            */
+            ->when($pakaiJenisSumber, function ($query) use ($jenisSumber) {
+                $query->where(function ($dalam) use ($jenisSumber) {
+                    $dalam->whereNull('source_document_type');
+
+                    if ($jenisSumber !== null) {
+                        $dalam->orWhereRaw(
+                            'UPPER(TRIM(source_document_type)) = ?',
+                            [$jenisSumber],
+                        );
+                    }
+                });
+            })
+
             ->where(function ($query) use ($totalAmount) {
                 $query->whereNull('min_amount')->orWhere('min_amount', '<=', $totalAmount);
             })
@@ -773,6 +935,19 @@ class OtherPaymentApprovalGeneratorService
             | memilihkan alur milik department lain untuk dokumen ini. Maka
             | yang didahulukan dibalik: alur yang TIDAK terikat apa pun.
             */
+            /*
+            | Alur ber-jenis-sumber tertentu didahulukan daripada alur NULL.
+            |
+            | Saat sakelarnya MATI urutan ini tidak dipakai, dengan sebab yang
+            | sama seperti dua kriteria di bawahnya: alur yang tertinggal dari
+            | masa sakelarnya menyala masih memegang nilainya, dan
+            | mendahulukannya akan memilihkan alur milik jenis sumber lain.
+            */
+            ->when(
+                $pakaiJenisSumber,
+                fn ($query) => $query->orderByRaw('source_document_type IS NULL ASC'),
+                fn ($query) => $query->orderByRaw('source_document_type IS NULL DESC'),
+            )
             ->when(
                 $pakaiKategori,
                 fn ($query) => $query->orderBy('all_transaction_categories'),
@@ -839,6 +1014,17 @@ class OtherPaymentApprovalGeneratorService
 
             $bagian[] = __('other_payment_messages.approval_criteria_category', [
                 'value' => $otherPayment->transactionCategory?->name ?? '-',
+            ]);
+        }
+
+        if ($aturanDokumen->usesSourceType(ApprovalFlow::DOCUMENT_TYPE_OTHER_PAYMENT)) {
+            $jenisSumber = $otherPayment->sourceDocumentType();
+
+            $bagian[] = __('other_payment_messages.approval_criteria_source_type', [
+                'value' => $aturanDokumen->sourceTypeLabel(
+                    ApprovalFlow::DOCUMENT_TYPE_OTHER_PAYMENT,
+                    $jenisSumber,
+                ) ?? '-',
             ]);
         }
 

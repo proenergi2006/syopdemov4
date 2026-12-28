@@ -14,6 +14,7 @@ import { approvalStatusColor } from '@/utils/approvalStatus'
 import { documentStatusColor } from '@/utils/documentStatus'
 import { usePolling } from '@core/composable/usePolling'
 import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useDebouncedSearch } from '@core/composable/useDebouncedSearch'
 import { useRefreshStamp } from '@core/composable/useRefreshStamp'
 import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { usePermissionStore } from '@/stores/permission'
@@ -88,7 +89,43 @@ interface TopupRow {
 
   requester: string | null
   final_approved_by: string | null
+
+  /*
+  | Jurnal Umum yang sudah menarik dokumen ini, bila ada.
+  |
+  | null berarti belum pernah ditarik, ATAU jurnalnya sudah ditolak/dibatalkan
+  | -- server sudah menyaringnya, jadi layar tidak perlu memeriksa statusnya
+  | lagi. Keberadaannya saja sudah berarti "dokumen ini sedang dipegang
+  | pembukuan".
+  */
+  journal_voucher: PenandaJurnal | null
+
+  /* Ada atau tidak ada bukti. Nama berkasnya hanya di detail. */
+  attachment_count: number
+
   can: Kemampuan
+}
+
+/*
+| Sekadar nomor dan statusnya.
+|
+| Kalimatnya disusun layar, bukan server: ia berbeda menurut bahasa, dan
+| yang diputuskan server adalah faktanya.
+*/
+interface PenandaJurnal {
+  number: string | null
+  status: string | null
+}
+
+interface LampiranTopup {
+  id: number
+  filename: string
+  original_filename: string | null
+  mime_type: string | null
+  file_size: number
+  url: string | null
+  uploaded_by_name: string | null
+  uploaded_at: string | null
 }
 
 interface BarisApproval {
@@ -141,6 +178,14 @@ interface DetailTopup extends TopupRow {
 
   submitted_at: string | null
   final_approved_at: string | null
+
+  /*
+  | Kapan saldo plafon benar-benar diisi dari dokumen ini. NULL pada dokumen
+  | APPROVED berarti Jurnal Umum atasnya belum disetujui, jadi uangnya belum
+  | masuk kas kecil.
+  */
+  credited_at: string | null
+
   approvals: BarisApproval[]
 
   /* Seluruh putaran revisi, terbaru lebih dulu. */
@@ -168,6 +213,9 @@ interface DetailTopup extends TopupRow {
   | keadaan yang berbeda, dan layar mengatakannya dengan kalimat berbeda.
   */
   basis_documents: DokumenDasar[] | null
+
+  /* Daftar namanya; di daftar hanya ada angkanya. */
+  attachments: LampiranTopup[]
 }
 
 interface KeadaanKas {
@@ -180,7 +228,7 @@ interface KeadaanKas {
   running_topup: { public_id: string; topup_number: string; status: string } | null
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const permissionStore = usePermissionStore()
 
 /*
@@ -332,6 +380,8 @@ const bolehLihatSaldo = computed(() => permissionStore.can('petty_cash.view_bala
 
 const punyaIzinBuat = computed(() => permissionStore.can('petty_cash_topup.create'))
 
+const canExport = computed(() => permissionStore.can('petty_cash_topup.export'))
+
 const canCreate = computed(
   () => punyaIzinBuat.value && holderBranchIds.value.length > 0,
 )
@@ -461,8 +511,113 @@ const bacaMeta = (meta?: MetaDaftar): void => {
   nomorAwal.value = Number(meta?.from ?? 0)
 }
 
+/*
+| Saringan yang sedang aktif, dirangkai jadi parameter permintaan.
+|
+| Diangkat dari fetchRows() supaya export memakai penyaring yang SAMA, bukan
+| salinannya: dua salinan akan berpisah jalan pada suntingan berikutnya, dan
+| selisihnya muncul sebagai berkas yang isinya tidak sama dengan yang
+| terlihat di layar -- tanpa galat apa pun yang menunjukkannya.
+|
+| Halamannya sengaja TIDAK di sini: export tidak berhalaman.
+*/
+const penyaringDaftar = (): Record<string, unknown> => ({
+  search: filter.search || undefined,
+  status: filter.status || undefined,
+  branch: filter.branch || undefined,
+  date_from: filter.dateFrom || undefined,
+  date_to: filter.dateTo || undefined,
+})
+
+/*
+|--------------------------------------------------------------------------
+| Export Excel
+|--------------------------------------------------------------------------
+| Penyaring yang dikirim SAMA PERSIS dengan yang sedang dipakai daftarnya --
+| penyaringDaftar() itu juga, bukan salinannya. Halamannya sengaja tidak
+| ikut: berkasnya memuat seluruh baris yang lolos penyaring, bukan satu
+| halaman saja.
+|--------------------------------------------------------------------------
+*/
+const sedangExport = ref(false)
+
+const exportExcel = async (): Promise<void> => {
+  if (sedangExport.value)
+    return
+
+  sedangExport.value = true
+
+  try {
+    showLoadingAlert(
+      t('pettyCash.topup.export.loading'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.get('/fund-request/petty-cash-topup/export-excel', {
+      params: {
+        lang: locale.value === 'en' ? 'en' : 'id',
+        ...penyaringDaftar(),
+      },
+      responseType: 'blob',
+    })
+
+    /*
+    | Nama berkas diambil dari header Content-Disposition supaya mengikuti
+    | penamaan server, termasuk cap waktunya.
+    */
+    const disposition = String(response.headers?.['content-disposition'] ?? '')
+    const cocok = disposition.match(/filename="?([^";]+)"?/i)
+
+    const namaBerkas = cocok?.[1]
+      ? decodeURIComponent(cocok[1].trim())
+      : 'Top_Up_Petty_Cash.xlsx'
+
+    const urlBlob = window.URL.createObjectURL(new Blob([response.data]))
+    const tautan = document.createElement('a')
+
+    tautan.href = urlBlob
+    tautan.setAttribute('download', namaBerkas)
+    document.body.appendChild(tautan)
+    tautan.click()
+    tautan.remove()
+
+    window.URL.revokeObjectURL(urlBlob)
+
+    closeAlert()
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: t('pettyCash.topup.export.success'),
+    })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: t('pettyCash.topup.export.failed'),
+    })
+  }
+  finally {
+    sedangExport.value = false
+  }
+}
+
+/*
+| Nomor urut permintaan daftar.
+|
+| Penyaring yang berubah berturut-turut -- terutama kolom cari yang menyaring
+| sambil diketik -- melahirkan beberapa permintaan sekaligus, dan yang
+| berangkat lebih dulu tidak selalu tiba lebih dulu. Tanpa nomor ini, jawaban
+| atas kata kunci lama bisa menimpa jawaban atas kata kunci yang baru, dan
+| tabelnya menampilkan hasil yang tidak cocok dengan isi kolom carinya.
+*/
+let nomorPermintaanDaftar = 0
+
 const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
   const diam = opsi.diam === true
+
+  const nomorPermintaan = ++nomorPermintaanDaftar
 
   if (!diam)
     loading.value = true
@@ -471,15 +626,15 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
     const response = await axios.get(ENDPOINT, {
       headers: { Accept: 'application/json' },
       params: {
-        search: filter.search || undefined,
-        status: filter.status || undefined,
-        branch: filter.branch || undefined,
-        date_from: filter.dateFrom || undefined,
-        date_to: filter.dateTo || undefined,
+        ...penyaringDaftar(),
         page: currentPage.value,
         per_page: rowPerPage.value,
       },
     })
+
+    /* Hanya jawaban permintaan TERAKHIR yang boleh dipakai. */
+    if (nomorPermintaan !== nomorPermintaanDaftar)
+      return
 
     const halaman = response.data?.data ?? {}
 
@@ -502,6 +657,9 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
     | berguna daripada tabel yang mendadak kosong, dan basinya sudah ditandai
     | jam penyegaran di kepala tabel.
     */
+    if (nomorPermintaan !== nomorPermintaanDaftar)
+      return
+
     if (tandaiGagal(diam)) {
       showErrorToast({
         title: t('common.alert.error'),
@@ -510,7 +668,7 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
     }
   }
   finally {
-    if (!diam)
+    if (nomorPermintaan === nomorPermintaanDaftar && !diam)
       loading.value = false
 
     /* Lihat keterangan daftarPernahDimuat di halaman Petty Cash. */
@@ -556,6 +714,21 @@ const terapkanFilter = async (): Promise<void> => {
   currentPage.value = 1
   await fetchRows()
 }
+
+/*
+| Kolom cari menyaring sambil diketik, ditunda 400 md supaya tidak menembakkan
+| satu permintaan per ketukan huruf. Dulu ia hanya menyaring saat Enter
+| ditekan, sementara kelima kolom penyaring di sebelahnya menyaring seketika --
+| jadi yang mengetik kata kunci lalu melihat tabelnya tidak berubah wajar
+| menyimpulkan penyaringnya rusak.
+|
+| terapkanSegera dipasang di Enter dan tombol silang: keduanya pernyataan
+| tegas, jadi penundaannya dibatalkan dan permintaannya berangkat sekarang.
+*/
+const { terapkanSegera: cariSekarang } = useDebouncedSearch(
+  () => filter.search,
+  terapkanFilter,
+)
 
 const resetFilters = async (): Promise<void> => {
   filter.search = ''
@@ -757,16 +930,19 @@ const dasarCocok = computed<boolean>(
 /*
 | Label ruas bergaris di bilahnya, mengikuti NASIB dokumennya.
 |
-| "Akan ditambah" benar selama dokumennya masih berjalan, tetapi pada
-| dokumen yang sudah disetujui uangnya SUDAH masuk -- di modul ini
-| persetujuan terakhir dan bertambahnya saldo adalah satu tindakan -- dan
-| pada yang ditolak atau dibatalkan ia tidak akan pernah masuk. Kalimat
-| yang salah tensesnya membuat orang mengira masih ada yang ditunggu.
+| Penentunya credited_at, BUKAN statusnya. Sejak pengisian saldo dipindahkan
+| ke Jurnal Umum, "disetujui penuh" tidak lagi berarti uangnya sudah masuk:
+| dokumen APPROVED yang jurnalnya belum terbit masih menunggu, persis seperti
+| dokumen yang approvalnya belum tuntas. Membaca status saja akan menuliskan
+| "sudah ditambah" di atas saldo yang belum bergerak.
+|
+| Yang ditolak atau dibatalkan tidak akan pernah terisi, dan itu tetap
+| dijawab oleh statusnya -- keduanya memang tidak punya credited_at.
 */
 const labelRuasTopup = computed<string>(() => {
   const status = detail.value?.status
 
-  if (status === 'APPROVED')
+  if (detail.value?.credited_at)
     return t('pettyCash.topup.detail.added')
 
   if (status === 'REJECTED' || status === 'CANCELLED')
@@ -853,6 +1029,137 @@ const form = reactive({
   subject: '',
   notes: '',
 })
+
+/*
+|--------------------------------------------------------------------------
+| Lampiran
+|--------------------------------------------------------------------------
+| Batasnya ditulis di sini DAN di server. Yang menolak sungguhan adalah
+| server -- layar hanya menolak lebih awal, supaya orang tidak menunggu
+| unggahan 3 MB selesai hanya untuk dikabari bahwa jenisnya salah.
+|
+| Angkanya sengaja sama persis dengan konstanta di PettyCashTopupController.
+| Kalau salah satunya berubah, yang satunya harus ikut -- dan itulah sebabnya
+| keduanya disebut dengan angka yang sama, bukan satu 3 dan satu 3072.
+*/
+const LAMPIRAN_MAKS_KB = 3000
+const LAMPIRAN_EKSTENSI = ['jpg', 'jpeg', 'png', 'pdf']
+
+/*
+| Nilai accept untuk pemilih berkas.
+|
+| Disusun sekali di sini, bukan di dalam templat: ia tidak pernah berubah,
+| dan menghitungnya di templat berarti menghitungnya ulang setiap render.
+|
+| accept hanya MENYARING TAMPILAN pemilih berkas -- orang tetap bisa memilih
+| "semua berkas" di dialog sistem. Yang menolak sungguhan tetap terimaLampiran()
+| di layar dan aturan mimes di server.
+*/
+const terimaEkstensi = LAMPIRAN_EKSTENSI.map(satu => `.${satu}`).join(',')
+
+/* Berkas BARU yang dipilih di formulir, belum terkirim. */
+const lampiranBaru = ref<File[]>([])
+
+/* Lampiran yang SUDAH ada di server, hanya terisi pada halaman Ubah. */
+const lampiranLama = ref<LampiranTopup[]>([])
+
+/* Id lampiran lama yang diminta dibuang saat Simpan. */
+const lampiranDibuang = ref<number[]>([])
+
+/*
+| Berkas yang ditolak layar, beserta sebabnya.
+|
+| Ditahan di sini alih-alih ditampilkan lewat toast: orang yang memilih lima
+| berkas sekaligus perlu melihat yang mana saja yang bermasalah, dan toast
+| yang bertumpuk lima hanya menutupi formulirnya.
+*/
+const lampiranDitolak = ref<string[]>([])
+
+const ekstensiDari = (nama: string): string => (nama.split('.').pop() || '').toLowerCase()
+
+/*
+| Menerima berkas yang baru dipilih.
+|
+| Yang lolos DITAMBAHKAN ke pilihan sebelumnya, bukan menggantikannya --
+| orang yang memilih buktinya satu per satu dari dua folder berbeda tidak
+| kehilangan pilihan pertamanya.
+*/
+const terimaLampiran = (dipilih: File[] | File | null): void => {
+  const daftar = Array.isArray(dipilih) ? dipilih : (dipilih ? [dipilih] : [])
+
+  lampiranDitolak.value = []
+
+  for (const berkas of daftar) {
+    const ekst = ekstensiDari(berkas.name)
+
+    if (!LAMPIRAN_EKSTENSI.includes(ekst)) {
+      lampiranDitolak.value.push(
+        t('pettyCash.topup.form.attachments.rejectedType', { file: berkas.name }),
+      )
+      continue
+    }
+
+    if (berkas.size > LAMPIRAN_MAKS_KB * 1024) {
+      lampiranDitolak.value.push(
+        t('pettyCash.topup.form.attachments.rejectedSize', {
+          file: berkas.name,
+          max: LAMPIRAN_MAKS_KB,
+        }),
+      )
+      continue
+    }
+
+    /*
+    | Berkas bernama sama tidak ditambahkan dua kali. Pemilih berkas
+    | mengembalikan seluruh pilihan setiap kali dibuka, jadi tanpa penjagaan
+    | ini membuka pemilihnya dua kali menggandakan semuanya.
+    */
+    if (lampiranBaru.value.some(ada => ada.name === berkas.name && ada.size === berkas.size))
+      continue
+
+    lampiranBaru.value.push(berkas)
+  }
+}
+
+const buangLampiranBaru = (urut: number): void => {
+  lampiranBaru.value.splice(urut, 1)
+}
+
+const buangLampiranLama = (id: number): void => {
+  if (!lampiranDibuang.value.includes(id))
+    lampiranDibuang.value.push(id)
+}
+
+const kembalikanLampiranLama = (id: number): void => {
+  lampiranDibuang.value = lampiranDibuang.value.filter(satu => satu !== id)
+}
+
+const resetLampiran = (): void => {
+  lampiranBaru.value = []
+  lampiranLama.value = []
+  lampiranDibuang.value = []
+  lampiranDitolak.value = []
+}
+
+/* Ukuran berkas dalam satuan yang terbaca orang. */
+const ukuranBerkas = (bita: number): string => {
+  if (bita >= 1024 * 1024)
+    return `${(bita / (1024 * 1024)).toFixed(1)} MB`
+
+  return `${Math.max(1, Math.round(bita / 1024))} KB`
+}
+
+const ikonBerkas = (mime: string | null | undefined, nama?: string): string => {
+  const petunjuk = String(mime || '').toLowerCase()
+
+  if (petunjuk.includes('pdf') || ekstensiDari(nama || '') === 'pdf')
+    return 'tabler-file-type-pdf'
+
+  if (petunjuk.startsWith('image/'))
+    return 'tabler-photo'
+
+  return 'tabler-file'
+}
 
 /*
 | Cabang yang sedang dipilih, beserta keadaan plafonnya.
@@ -1047,10 +1354,17 @@ const muatDasar = async (): Promise<void> => {
   try {
     const response = await axios.get(`${ENDPOINT}/eligible-petty-cash`, {
       headers: { Accept: 'application/json' },
+
+      /*
+      | editingId dikirim supaya petty cash yang sudah dipegang dokumen ini
+      | sendiri tidak ikut tersaring -- tanpa ia, membuka halaman Ubah
+      | menghasilkan daftar kosong.
+      */
       params: {
         branch: form.branch,
         from: rentang.from,
         to: rentang.to,
+        exclude: editingId.value || undefined,
       },
     })
 
@@ -1144,6 +1458,9 @@ const openCreate = (): void => {
   dasarRows.value = []
   dasarMeta.value = null
 
+  /* Lihat alasannya di openEdit(): yang tidak dikosongkan akan diwarisi. */
+  resetLampiran()
+
   dialog.value = true
 
   loadKeadaan()
@@ -1183,6 +1500,13 @@ const openEdit = async (row: TopupRow): Promise<void> => {
   dasarRows.value = []
   dasarMeta.value = null
 
+  /*
+  | DIKOSONGKAN LEBIH DULU, dengan alasan yang sama persis seperti rentangnya
+  | di atas: tanpa ini, berkas yang sempat dipilih di layar sebelumnya ikut
+  | terkirim ke dokumen yang sedang dibuka sekarang.
+  */
+  resetLampiran()
+
   dialog.value = true
   memuatFormulir.value = true
 
@@ -1204,6 +1528,11 @@ const openEdit = async (row: TopupRow): Promise<void> => {
     */
     rentang.from = isi.basis_from ? String(isi.basis_from).slice(0, 10) : ''
     rentang.to = isi.basis_to ? String(isi.basis_to).slice(0, 10) : ''
+
+    /* Bukti yang sudah ada di server, supaya bisa dilihat dan dibuang. */
+    lampiranLama.value = Array.isArray(isi.attachments)
+      ? (isi.attachments as LampiranTopup[])
+      : []
   }
   catch (error: unknown) {
     /*
@@ -1223,6 +1552,56 @@ const openEdit = async (row: TopupRow): Promise<void> => {
 
   if (dialog.value)
     await loadKeadaan()
+}
+
+/*
+|--------------------------------------------------------------------------
+| Muatan formulir: FormData, bukan JSON
+|--------------------------------------------------------------------------
+| Sejak lampiran ikut, muatannya tidak bisa lagi dikirim sebagai JSON. Dan
+| FormData tidak bisa lewat PUT -- PHP tidak mengurai badan multipart pada
+| metode itu, jadi $request->file() akan kosong TANPA SATU PUN GALAT. Jalan
+| keluarnya method spoofing: POST membawa _method=PUT, pola yang sama dengan
+| formulir Claim dan FPU.
+|
+| Nilai null dikirim sebagai string kosong, karena FormData hanya mengenal
+| teks. Server sudah memperlakukan keduanya sama -- bersihkan() mengubah
+| string kosong jadi null.
+|
+| Dipisah dari save() supaya yang membacanya bisa memeriksa apa yang dikirim
+| tanpa menelusuri seluruh urusan konfirmasi, toast, dan penyegaran.
+*/
+const susunMuatan = (): FormData => {
+  const muatan = new FormData()
+
+  if (editingId.value)
+    muatan.append('_method', 'PUT')
+  else
+    muatan.append('branch', String(form.branch ?? ''))
+
+  muatan.append('date', String(form.date ?? ''))
+  muatan.append('subject', form.subject || '')
+  muatan.append('notes', form.notes || '')
+
+  /*
+  | Keduanya dikirim bersama atau tidak sama sekali -- server menolak separuh
+  | rentang, dan isian yang satu tanpa yang lain memang tidak pernah dipakai
+  | memanggil daftarnya.
+  */
+  muatan.append('basis_from', rentang.from || '')
+  muatan.append('basis_to', rentang.to || '')
+
+  for (const berkas of lampiranBaru.value)
+    muatan.append('attachments[]', berkas)
+
+  /*
+  | Hanya dikirim bila memang ada yang hendak dibuang. Mengirim '[]' pada
+  | setiap penyimpanan menyatakan maksud yang tidak pernah ada.
+  */
+  if (lampiranDibuang.value.length)
+    muatan.append('deleted_attachment_ids', JSON.stringify(lampiranDibuang.value))
+
+  return muatan
 }
 
 const save = async (): Promise<void> => {
@@ -1267,27 +1646,16 @@ const save = async (): Promise<void> => {
       t('common.alert.pleaseWait'),
     )
 
-    const muatan = {
-      date: form.date,
-      subject: form.subject || null,
-      notes: form.notes || null,
-
-      /*
-      | Keduanya dikirim bersama atau tidak sama sekali -- server menolak
-      | separuh rentang, dan isian yang satu tanpa yang lain memang tidak
-      | pernah dipakai memanggil daftarnya.
-      */
-      basis_from: rentang.from || null,
-      basis_to: rentang.to || null,
-    }
+    const muatan = susunMuatan()
 
     const jawaban = editingId.value
-      ? await axios.put(`${ENDPOINT}/${editingId.value}`, muatan)
-      : await axios.post(ENDPOINT, { ...muatan, branch: form.branch })
+      ? await axios.post(`${ENDPOINT}/${editingId.value}`, muatan)
+      : await axios.post(ENDPOINT, muatan)
 
     closeAlert()
 
     dialog.value = false
+    resetLampiran()
 
     showSuccessToast({
       title: t('common.alert.success'),
@@ -1658,7 +2026,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <VCard v-if="!canView">
+    <VCard v-if="permissionStore.isLoaded && !canView">
       <VCardText class="text-center py-12">
         <VIcon
           icon="tabler-lock"
@@ -1730,8 +2098,8 @@ onMounted(async () => {
                 hide-details
                 prepend-inner-icon="tabler-search"
                 :label="t('pettyCash.list.search')"
-                @keyup.enter="terapkanFilter"
-                @click:clear="terapkanFilter"
+                @keyup.enter="cariSekarang"
+                @click:clear="cariSekarang"
               />
             </VCol>
 
@@ -1851,6 +2219,23 @@ onMounted(async () => {
             @click="openCreate"
           >
             {{ t('pettyCash.topup.addButton') }}
+          </VBtn>
+
+          <!--
+            Tombol mengikuti izin export tersendiri. Isi berkasnya selalu sama
+            dengan daftar yang sedang tampil, termasuk penyaringnya.
+          -->
+          <VBtn
+            v-if="canExport"
+            color="success"
+            variant="tonal"
+            prepend-icon="tabler-file-spreadsheet"
+            class="text-none"
+            :loading="sedangExport"
+            :disabled="sedangExport"
+            @click="exportExcel"
+          >
+            {{ t('pettyCash.topup.export.button') }}
           </VBtn>
 
           <VSpacer />
@@ -2111,11 +2496,11 @@ onMounted(async () => {
                         <VIcon
                           icon="tabler-ban"
                           :size="20"
-                          class="me-3 text-warning"
+                          class="me-3 text-error"
                         />
                       </template>
 
-                      <VListItemTitle class="text-warning">
+                      <VListItemTitle class="text-error">
                         {{ t('pettyCash.action.cancel') }}
                       </VListItemTitle>
                     </VListItem>
@@ -2174,6 +2559,31 @@ onMounted(async () => {
                 >
                   {{ labelStatus(row.status) }}
                 </VChip>
+
+                <!--
+                  Sudah ditarik ke Jurnal Umum.
+
+                  TEKS BIASA, bukan chip kedua. Dua chip bertumpuk terbaca
+                  seperti dua status yang setara, padahal yang satu status
+                  dokumennya dan yang satu lagi keterangan tentang apa yang
+                  sudah terjadi padanya.
+
+                  Ia juga menerangkan sendiri kenapa tombol Batalkan hilang --
+                  tanpa itu, yang kehilangan tombolnya hanya tahu bahwa
+                  tombolnya tidak ada.
+                -->
+                <div
+                  v-if="row.journal_voucher"
+                  class="tp-penanda-jurnal"
+                  :title="t('pettyCash.topup.journal.cancelBlocked', {
+                    number: row.journal_voucher.number,
+                  })"
+                >
+                  {{ t('pettyCash.topup.journal.tag', {
+                    number: row.journal_voucher.number,
+                    status: labelStatus(row.journal_voucher.status ?? ''),
+                  }) }}
+                </div>
               </td>
             </tr>
             <tr
@@ -2294,6 +2704,17 @@ onMounted(async () => {
                 >
                   {{ detail.branch }}
                 </VChip>
+              </div>
+
+              <!-- Teks biasa, satu baris, di bawah deretan chip. -->
+              <div
+                v-if="detail.journal_voucher"
+                class="tp-penanda-jurnal mt-1"
+              >
+                {{ t('pettyCash.topup.journal.tag', {
+                  number: detail.journal_voucher.number,
+                  status: labelStatus(detail.journal_voucher.status ?? ''),
+                }) }}
               </div>
             </VCardSubtitle>
 
@@ -2621,10 +3042,9 @@ onMounted(async () => {
                 </div>
 
                 <!--
-                  Kapan uangnya benar-benar masuk ke kas kecil. Di modul ini
-                  persetujuan terakhir DAN bertambahnya saldo adalah satu
-                  tindakan, jadi tanggal ini bukan sekadar pembukuan alur --
-                  ia jawaban atas "sejak kapan uangnya ada".
+                  Kapan approvalnya tuntas. Sejak pengisian saldo dipindahkan
+                  ke Jurnal Umum, tanggal ini TIDAK lagi menjawab "sejak kapan
+                  uangnya ada" -- yang menjawab itu kartu di bawahnya.
                 -->
                 <div
                   v-if="detail.final_approved_at"
@@ -2646,6 +3066,35 @@ onMounted(async () => {
 
                     <div class="tp-kartu__meta">
                       {{ tanggalJam(detail.final_approved_at) }}
+                    </div>
+                  </div>
+                </div>
+
+                <!--
+                  Sejak kapan uangnya benar-benar ada di kas kecil.
+
+                  Ditampilkan juga saat BELUM terisi, selama dokumennya sudah
+                  disetujui: justru keadaan itu yang perlu dijawab di layar,
+                  sebab dokumen yang tertulis "Disetujui" di atas tetapi
+                  saldonya tidak bergerak akan terbaca sebagai kesalahan
+                  sistem kalau tidak ada yang menerangkannya.
+                -->
+                <div
+                  v-if="detail.credited_at || detail.final_approved_at"
+                  class="tp-kartu"
+                >
+                  <VIcon
+                    size="18"
+                    :icon="detail.credited_at ? 'tabler-wallet' : 'tabler-clock'"
+                  />
+
+                  <div class="tp-kartu__isi">
+                    <div class="tp-kartu__label">
+                      {{ t('pettyCash.topup.detail.creditedAt') }}
+                    </div>
+
+                    <div class="tp-kartu__nilai">
+                      {{ detail.credited_at ? tanggalJam(detail.credited_at) : t('pettyCash.topup.detail.creditedPending') }}
                     </div>
                   </div>
                 </div>
@@ -2874,6 +3323,73 @@ onMounted(async () => {
                   </template>
                 </VAlert>
               </template>
+
+              <!--
+                LAMPIRAN
+
+                Seksinya SELALU ada, juga ketika kosong. Dokumen tanpa bukti
+                dan dokumen yang buktinya gagal dimuat terlihat sama persis
+                kalau seksinya hilang begitu saja -- dan yang pertama adalah
+                keterangan yang dibutuhkan penyetuju.
+              -->
+              <div class="tp-seksi mt-5">
+                <VIcon
+                  size="16"
+                  icon="tabler-paperclip"
+                />
+
+                <span>{{ t('pettyCash.topup.detail.attachmentSection') }}</span>
+              </div>
+
+              <VAlert
+                v-if="!detail.attachments || detail.attachments.length === 0"
+                type="info"
+                variant="tonal"
+                density="compact"
+                class="mb-3"
+              >
+                {{ t('pettyCash.topup.detail.attachmentEmpty') }}
+              </VAlert>
+
+              <div
+                v-else
+                class="tp-lampiran mb-3"
+              >
+                <a
+                  v-for="satu in detail.attachments"
+                  :key="`detail-lampiran-${satu.id}`"
+                  class="tp-lampiran__baris tp-lampiran__baris--tautan"
+                  :href="satu.url || undefined"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <VIcon
+                    size="18"
+                    :icon="ikonBerkas(satu.mime_type, satu.original_filename || satu.filename)"
+                  />
+
+                  <span class="tp-lampiran__nama">
+                    {{ satu.original_filename || satu.filename }}
+                  </span>
+
+                  <span class="tp-lampiran__ukuran">
+                    {{ ukuranBerkas(satu.file_size) }}
+                  </span>
+
+                  <!--
+                    Siapa yang menaruhnya. Bukan sekadar hiasan: bukti top up
+                    boleh disusulkan lewat Ubah oleh siapa pun yang berhak
+                    mengubah dokumennya, jadi pengunggahnya belum tentu
+                    pemohonnya.
+                  -->
+                  <span
+                    v-if="satu.uploaded_by_name"
+                    class="tp-lampiran__oleh"
+                  >
+                    {{ satu.uploaded_by_name }}
+                  </span>
+                </a>
+              </div>
 
               <!--
                 RANTAI APPROVAL
@@ -3483,6 +3999,175 @@ onMounted(async () => {
                   counter
                 />
               </VCol>
+
+              <!--
+                LAMPIRAN
+
+                Dipilih lewat VFileInput, tetapi daftarnya TIDAK ditampilkan
+                oleh VFileInput itu sendiri. Chip bawaannya tidak bisa dibuang
+                satu per satu, dan tidak memperlihatkan ukuran berkasnya --
+                padahal ukuran itulah yang menentukan diterima atau tidaknya.
+
+                Jadi isinya langsung dipindahkan ke lampiranBaru lalu isiannya
+                dikosongkan kembali, dan daftarnya digambar sendiri di bawah.
+              -->
+              <VCol cols="12">
+                <VFileInput
+                  :model-value="[]"
+                  multiple
+                  :chips="false"
+                  :show-size="false"
+                  prepend-icon=""
+                  prepend-inner-icon="tabler-paperclip"
+                  :accept="terimaEkstensi"
+                  :label="t('pettyCash.topup.form.attachments.label')"
+                  :hint="t('pettyCash.topup.form.attachments.hint', { max: LAMPIRAN_MAKS_KB })"
+                  persistent-hint
+                  @update:model-value="terimaLampiran"
+                />
+              </VCol>
+
+              <!--
+                Berkas yang DITOLAK layar.
+
+                Ditampilkan di sini, bukan lewat toast: orang yang memilih
+                lima berkas sekaligus perlu melihat yang mana saja yang
+                bermasalah, dan lima toast bertumpuk justru menutupi
+                formulirnya.
+              -->
+              <VCol
+                v-if="lampiranDitolak.length"
+                cols="12"
+                class="pt-0"
+              >
+                <VAlert
+                  type="error"
+                  variant="tonal"
+                  density="compact"
+                >
+                  <ul class="tp-lampiran-tolak">
+                    <li
+                      v-for="(pesan, urut) in lampiranDitolak"
+                      :key="`tolak-${urut}`"
+                    >
+                      {{ pesan }}
+                    </li>
+                  </ul>
+                </VAlert>
+              </VCol>
+
+              <!-- Bukti yang SUDAH ada di server; hanya terisi di layar Ubah. -->
+              <VCol
+                v-if="lampiranLama.length"
+                cols="12"
+                class="pt-0"
+              >
+                <div class="text-caption text-medium-emphasis mb-2">
+                  {{ t('pettyCash.topup.form.attachments.existing') }}
+                </div>
+
+                <div class="tp-lampiran">
+                  <div
+                    v-for="satu in lampiranLama"
+                    :key="`lama-${satu.id}`"
+                    class="tp-lampiran__baris"
+                    :class="{ 'tp-lampiran__baris--dibuang': lampiranDibuang.includes(satu.id) }"
+                  >
+                    <VIcon
+                      size="18"
+                      :icon="ikonBerkas(satu.mime_type, satu.original_filename || satu.filename)"
+                    />
+
+                    <a
+                      class="tp-lampiran__nama"
+                      :href="satu.url || undefined"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      {{ satu.original_filename || satu.filename }}
+                    </a>
+
+                    <span class="tp-lampiran__ukuran">
+                      {{ ukuranBerkas(satu.file_size) }}
+                    </span>
+
+                    <!--
+                      Dibuang, tetapi bisa dikembalikan sampai Simpan ditekan.
+                      Yang terlanjur salah tekan tidak harus menutup formulir
+                      lalu mengulang dari awal.
+                    -->
+                    <VBtn
+                      v-if="!lampiranDibuang.includes(satu.id)"
+                      icon
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      :title="t('pettyCash.topup.form.attachments.remove')"
+                      @click="buangLampiranLama(satu.id)"
+                    >
+                      <VIcon
+                        icon="tabler-trash"
+                        size="16"
+                      />
+                    </VBtn>
+
+                    <VBtn
+                      v-else
+                      size="x-small"
+                      variant="text"
+                      color="primary"
+                      class="text-none"
+                      @click="kembalikanLampiranLama(satu.id)"
+                    >
+                      {{ t('pettyCash.topup.form.attachments.undo') }}
+                    </VBtn>
+                  </div>
+                </div>
+              </VCol>
+
+              <!-- Berkas baru yang menunggu dikirim. -->
+              <VCol
+                v-if="lampiranBaru.length"
+                cols="12"
+                class="pt-0"
+              >
+                <div class="text-caption text-medium-emphasis mb-2">
+                  {{ t('pettyCash.topup.form.attachments.pending', { n: lampiranBaru.length }) }}
+                </div>
+
+                <div class="tp-lampiran">
+                  <div
+                    v-for="(berkas, urut) in lampiranBaru"
+                    :key="`baru-${berkas.name}-${berkas.size}`"
+                    class="tp-lampiran__baris"
+                  >
+                    <VIcon
+                      size="18"
+                      :icon="ikonBerkas(berkas.type, berkas.name)"
+                    />
+
+                    <span class="tp-lampiran__nama">{{ berkas.name }}</span>
+
+                    <span class="tp-lampiran__ukuran">
+                      {{ ukuranBerkas(berkas.size) }}
+                    </span>
+
+                    <VBtn
+                      icon
+                      size="x-small"
+                      variant="text"
+                      color="error"
+                      :title="t('pettyCash.topup.form.attachments.remove')"
+                      @click="buangLampiranBaru(urut)"
+                    >
+                      <VIcon
+                        icon="tabler-trash"
+                        size="16"
+                      />
+                    </VBtn>
+                  </div>
+                </div>
+              </VCol>
             </VRow>
 
             <!--
@@ -3500,6 +4185,16 @@ onMounted(async () => {
               {{ t('pettyCash.topup.form.noState') }}
             </VAlert>
 
+            <!--
+              Dua kalimat untuk dua keadaan yang berbeda tindakannya.
+
+              Dokumen yang masih berjalan bisa diselesaikan atau dibatalkan
+              pemiliknya. Dokumen yang sudah DISETUJUI menunggu Jurnal Umum
+              atasnya, dan sejak 17 Des 2026 juga bisa dibatalkan selama
+              belum ditarik ke sana. Dua kalimat karena jalan keluarnya
+              memang berbeda: yang pertama tinggal diselesaikan, yang kedua
+              menunggu meja lain.
+            -->
             <VAlert
               v-else-if="adaYangBerjalan && keadaan?.running_topup"
               type="warning"
@@ -3507,10 +4202,18 @@ onMounted(async () => {
               density="compact"
               class="mt-4"
             >
-              {{ t('pettyCash.topup.form.running', {
-                number: keadaan.running_topup.topup_number,
-                status: labelStatus(keadaan.running_topup.status),
-              }) }}
+              <template v-if="keadaan.running_topup.status === 'APPROVED'">
+                {{ t('pettyCash.topup.form.runningApproved', {
+                  number: keadaan.running_topup.topup_number,
+                }) }}
+              </template>
+
+              <template v-else>
+                {{ t('pettyCash.topup.form.running', {
+                  number: keadaan.running_topup.topup_number,
+                  status: labelStatus(keadaan.running_topup.status),
+                }) }}
+              </template>
             </VAlert>
 
             <VAlert
@@ -3924,6 +4627,102 @@ onMounted(async () => {
   letter-spacing: 0.04em;
   margin-block-end: 8px;
   text-transform: uppercase;
+}
+
+/*
+| Penanda "sudah jadi Jurnal Umum".
+|
+| Sengaja TIDAK berwarna status dan tidak berlatar: ia keterangan di bawah
+| chip, bukan status kedua. Yang membacanya harus langsung melihat bahwa
+| bobotnya lebih ringan daripada chip di atasnya.
+*/
+.tp-penanda-jurnal {
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.75rem;
+  line-height: 1.3;
+  margin-block-start: 4px;
+}
+
+/* Daftar lampiran: dipakai formulir maupun dialog detail. */
+.tp-lampiran {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tp-lampiran__baris {
+  display: flex;
+  align-items: center;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  gap: 8px;
+  padding-block: 6px;
+  padding-inline: 10px;
+}
+
+/*
+| Baris yang SELURUHNYA tautan, dipakai di dialog detail. Warnanya
+| dikembalikan ke warna teks biasa supaya ia tidak terbaca seperti tautan
+| biru di tengah daftar -- yang menerangkan bahwa ia bisa dibuka adalah
+| ikonnya dan perubahan latar saat disentuh.
+*/
+.tp-lampiran__baris--tautan {
+  color: inherit;
+  text-decoration: none;
+  transition: background-color 0.15s ease;
+}
+
+.tp-lampiran__baris--tautan:hover {
+  background-color: rgba(var(--v-theme-primary), 0.06);
+}
+
+/*
+| Yang ditandai dibuang: masih terbaca, tetapi jelas tidak akan ikut.
+| Disembunyikan sama sekali akan membuat tombol "kembalikan" tidak punya
+| tempat berdiri.
+*/
+.tp-lampiran__baris--dibuang {
+  opacity: 0.55;
+}
+
+.tp-lampiran__nama {
+  overflow: hidden;
+  flex: 1 1 auto;
+  color: inherit;
+  font-size: 0.8125rem;
+  text-decoration: none;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tp-lampiran__baris--dibuang .tp-lampiran__nama {
+  text-decoration: line-through;
+}
+
+a.tp-lampiran__nama:hover {
+  text-decoration: underline;
+}
+
+.tp-lampiran__ukuran {
+  flex: 0 0 auto;
+  color: rgba(var(--v-theme-on-surface), 0.6);
+  font-size: 0.75rem;
+}
+
+.tp-lampiran__oleh {
+  overflow: hidden;
+  flex: 0 0 auto;
+  color: rgba(var(--v-theme-on-surface), 0.45);
+  font-size: 0.75rem;
+  max-inline-size: 11rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Daftar berkas yang ditolak layar, di dalam VAlert. */
+.tp-lampiran-tolak {
+  margin: 0;
+  padding-inline-start: 1.1rem;
 }
 
 /* Catatan penyetuju, dibedakan dari teks biasa di sekitarnya. */

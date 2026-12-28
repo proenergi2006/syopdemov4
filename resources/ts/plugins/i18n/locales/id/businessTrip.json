@@ -59,7 +59,7 @@
         "createTitle": "Buat Perjalanan Dinas",
         "createSubtitle": "Nama, departemen, dan jabatan terisi otomatis dari akun Anda.",
         "editTitle": "Ubah Perjalanan Dinas",
-        "editSubtitle": "Identitas pemohon tidak ikut berubah; ia adalah keadaan saat dokumen dibuat.",
+        "editSubtitle": "Identitas pemohon tetap seperti saat dokumen dibuat dan tidak ikut berubah.",
         "backButton": "Kembali",
         "saveButton": "Simpan",
         "identity": "Identitas Pemohon",
@@ -124,7 +124,7 @@
             "discardButton": "Ya, Tutup",
             "resetButton": "Reset",
             "resetTitle": "Kembalikan ke awal?",
-            "resetText": "Isian rundown akan dikembalikan seperti saat modal ini dibuka. Modalnya tetap terbuka.",
+            "resetText": "Isian rundown akan dikembalikan seperti saat jendela ini dibuka. Jendelanya tetap terbuka.",
             "skeletonButton": "Buat Kerangka ({count} hari)",
             "skeletonNothingToAdd": "Semua hari perjalanan sudah punya baris. Tidak ada yang perlu ditambahkan.",
             "needPeriod": "Isi dulu tanggal berangkat dan tanggal kembali di atas. Rundown mengikuti periode perjalanannya.",
@@ -182,7 +182,7 @@
             "confirm": "Ya, Batalkan",
             "success": "Perjalanan Dinas berhasil dibatalkan.",
             "failed": "Perjalanan Dinas gagal dibatalkan.",
-            "notesHint": "Sebutkan alasan pembatalannya. Penyetuju yang dokumennya hilang dari daftar tugas akan membaca keterangan ini.",
+            "notesHint": "Sebutkan alasan pembatalannya. Penyetuju akan membaca keterangan ini, karena dokumennya hilang dari daftar tugas mereka.",
             "notesLabel": "Alasan pembatalan"
         },
         "delete": {
@@ -231,7 +231,7 @@
             "subtitle": "Perdin {number} · {employee}",
             "add": "Catat Pemesanan",
             "period": "Jadwal perjalanan: {period}",
-            "periodHint": "Tanggal di luar jadwal tetap boleh — menginap semalam sebelum berangkat itu lumrah.",
+            "periodHint": "Tanggal di luar jadwal tetap boleh, misalnya menginap semalam sebelum berangkat.",
             "notApproved": "Pemesanan baru bisa dicatat setelah perdin disetujui seluruhnya.",
             "tripCancelled": "Perdin ini sudah dibatalkan, pemesanannya tidak bisa diubah lagi.",
             "loadFailed": "Data pemesanan gagal dimuat."
@@ -264,7 +264,7 @@
         "cancel": {
             "action": "Batalkan",
             "title": "Batalkan pemesanan {type} ini?",
-            "warning": "Pemesanannya tidak dihapus — ia tetap tercatat beserta berkasnya sebagai bukti, dan yang berangkat akan dikabari pembatalannya.",
+            "warning": "Pemesanannya tidak dihapus. Pemesanan dan berkasnya tetap tercatat sebagai bukti, dan yang berangkat akan dikabari pembatalannya.",
             "notes": "Alasan Pembatalan",
             "notesHint": "Dibaca yang berangkat. Jelaskan singkat kenapa pemesanannya batal.",
             "notesRequired": "Alasan pembatalan wajib diisi.",

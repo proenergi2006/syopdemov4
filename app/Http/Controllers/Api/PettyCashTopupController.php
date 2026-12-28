@@ -2,11 +2,15 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Exports\PettyCashTopupExport;
 use App\Http\Controllers\Controller;
 use App\Models\FundRequestRevision;
+use App\Models\JournalVoucher;
 use App\Models\PettyCash;
 use App\Models\PettyCashCeiling;
 use App\Models\PettyCashTopup;
+use App\Models\PettyCashTopupAttachment;
+use App\Models\PettyCashTopupItem;
 use App\Services\FundRequest\DocumentRevisionService;
 use App\Services\FundRequest\PettyCash\PettyCashApprovalGeneratorService;
 use App\Services\FundRequest\PettyCash\PettyCashApprovalService;
@@ -17,6 +21,7 @@ use App\Services\FundRequest\PettyCash\PettyCashNumberService;
 use App\Services\FundRequest\PettyCash\PettyCashService;
 use App\Services\FundRequest\RevisionNotifier;
 use App\Support\DocumentActionScope;
+use App\Support\DocumentChainGuard;
 use App\Support\PettyCashVisibility;
 use Carbon\Carbon;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -24,10 +29,13 @@ use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /*
 |--------------------------------------------------------------------------
@@ -37,15 +45,37 @@ use Illuminate\Validation\ValidationException;
 | dikurangi saldo berjalan. Formulirnya hanya menanyakan tanggal dan
 | keterangan.
 |
-| Tidak ada tahap pencairan tersendiri. Begitu disetujui penuh, saldo langsung
-| bertambah -- karena yang menyetujui terakhir adalah Finance yang juga
-| mengirim uangnya, jadi persetujuannya dan keluarnya uang satu tindakan.
+| Tidak ada tahap pencairan tersendiri. SEJAK 16 DESEMBER 2026 persetujuan
+| penuh pun tidak lagi mengisi saldo: yang mengisinya adalah persetujuan
+| terakhir Jurnal Umum atas dokumen ini. Sampai itu terjadi, top up yang
+| sudah APPROVED masih memegang jatah satu top up berjalan per plafon.
 |--------------------------------------------------------------------------
 */
 class PettyCashTopupController extends Controller
 {
     private const TABEL = 'petty_cash_topups';
     private const TABEL_APPROVAL = 'petty_cash_topup_approvals';
+
+    /*
+    |--------------------------------------------------------------------------
+    | Lampiran
+    |--------------------------------------------------------------------------
+    | Angka dan daftarnya sengaja sama persis dengan Claim dan Petty Cash --
+    | tiga modul bersaudara yang buktinya diunggah orang yang sama, dari
+    | sumber yang sama, sering pada hari yang sama. Batas yang berbeda-beda
+    | antar-modul hanya melatih orang mencoba dulu lalu ditolak.
+    |
+    | webp SENGAJA tidak ikut meski Goods Receive menerimanya: bukti top up
+    | datang dari pindaian dan kamera ponsel, dan satu format tambahan yang
+    | tidak pernah dipakai hanya memperlebar yang harus dipercaya.
+    */
+    private const ATTACHMENT_MIMES = 'jpg,jpeg,png,pdf';
+
+    /* 3 MB, sama dengan yang tertulis di layar. */
+    private const ATTACHMENT_MAX_KB = 3000;
+
+    /* Jalur di disk 'public'. Satu folder per modul, bukan per dokumen. */
+    private const ATTACHMENT_PATH = 'petty-cash-topup/attachments';
 
     public function __construct(
         private readonly PettyCashService $pettyCash,
@@ -78,49 +108,31 @@ class PettyCashTopupController extends Controller
 
         $context = PettyCashVisibility::context($user, 'petty_cash_topup.view');
 
-        $query = PettyCashTopup::query()->with([
-            'branchData:id,nama_cabang,inisial_cabang',
-            'departmentData:id,nama,kode',
-            'creator:id,name,username',
-            'finalApprover:id,name',
-        ]);
+        $query = PettyCashTopup::query()
+            ->with([
+                'branchData:id,nama_cabang,inisial_cabang',
+                'departmentData:id,nama,kode',
+                'creator:id,name,username',
+                'finalApprover:id,name',
+
+                /*
+                | Satu kueri tambahan untuk seluruh halaman, bukan satu per
+                | baris. Dibutuhkan dua kunci di baris(): penanda "sudah jadi
+                | Jurnal Umum" dan syarat tombol Batalkan.
+                */
+                'jurnalUmumHidup',
+            ])
+
+            /*
+            | Jumlah lampirannya saja. withCount menghitungnya lewat subquery
+            | di kueri yang sama -- berbeda dari with('attachments'), yang
+            | akan mengangkut seluruh nama berkas demi satu angka.
+            */
+            ->withCount('attachments');
 
         PettyCashVisibility::apply($query, $user, $context, self::TABEL, self::TABEL_APPROVAL);
 
-        if (!empty($validated['search'])) {
-            $cari = '%' . $validated['search'] . '%';
-
-            $query->where(function ($q) use ($cari): void {
-                $q->where('topup_number', 'ilike', $cari)->orWhere('subject', 'ilike', $cari);
-            });
-        }
-
-        if (!empty($validated['status'])) {
-            $query->where('status', strtoupper($validated['status']));
-        }
-
-        if (!empty($validated['branch'])) {
-            $query->where('branch', (string) $validated['branch']);
-        }
-
-        /*
-        | Saringan department. Ia TIDAK memperluas apa pun: cakupan sudah
-        | dipasang di atas, dan saringan hanya mempersempit yang sudah boleh
-        | dilihat. Layar menyembunyikan isiannya pada cakupan yang memang
-        | hanya punya satu department -- tetapi penyembunyian di layar bukan
-        | penjagaan, jadi urutan ini yang menjaganya.
-        */
-        if (!empty($validated['department'])) {
-            $query->where('department_id', (int) $validated['department']);
-        }
-
-        if (!empty($validated['date_from'])) {
-            $query->whereDate('date', '>=', $validated['date_from']);
-        }
-
-        if (!empty($validated['date_to'])) {
-            $query->whereDate('date', '<=', $validated['date_to']);
-        }
+        $this->terapkanPenyaringDaftar($query, $validated);
 
         $halaman = $query
             ->orderByDesc('date')
@@ -173,6 +185,189 @@ class PettyCashTopupController extends Controller
         ], 200);
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Penyaring daftar
+    |--------------------------------------------------------------------------
+    | Diangkat dari index() supaya export memakai penyaring yang SAMA, bukan
+    | salinannya. Dua salinan akan berpisah jalan pada suntingan berikutnya,
+    | dan selisihnya muncul sebagai berkas yang isinya tidak sama dengan yang
+    | terlihat di layar -- tanpa galat apa pun yang menunjukkannya.
+    |
+    | Tanpa parameter "menunggu approval saya": modul ini memang belum punya
+    | saringannya di layar maupun di daftar.
+    |--------------------------------------------------------------------------
+    */
+    private function terapkanPenyaringDaftar($query, array $validated): void
+    {
+        if (!empty($validated['search'])) {
+            $cari = '%' . $validated['search'] . '%';
+
+            $query->where(function ($q) use ($cari): void {
+                $q->where('topup_number', 'ilike', $cari)->orWhere('subject', 'ilike', $cari);
+            });
+        }
+
+        if (!empty($validated['status'])) {
+            $query->where('status', strtoupper($validated['status']));
+        }
+
+        if (!empty($validated['branch'])) {
+            $query->where('branch', (string) $validated['branch']);
+        }
+
+        /*
+        | Saringan department. Ia TIDAK memperluas apa pun: cakupan sudah
+        | dipasang di atas, dan saringan hanya mempersempit yang sudah boleh
+        | dilihat. Layar menyembunyikan isiannya pada cakupan yang memang
+        | hanya punya satu department -- tetapi penyembunyian di layar bukan
+        | penjagaan, jadi urutan ini yang menjaganya.
+        */
+        if (!empty($validated['department'])) {
+            $query->where('department_id', (int) $validated['department']);
+        }
+
+        if (!empty($validated['date_from'])) {
+            $query->whereDate('date', '>=', $validated['date_from']);
+        }
+
+        if (!empty($validated['date_to'])) {
+            $query->whereDate('date', '<=', $validated['date_to']);
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel
+    |--------------------------------------------------------------------------
+    | Mengikuti pola FPU, Claim, Other Payment, Jurnal Umum, dan Petty Cash:
+    | satu rute GET yang mengirim berkas xlsx, isinya tepat baris yang sedang
+    | terlihat di layar.
+    |
+    | Izin export berdiri sendiri (petty_cash_topup.export) dan TIDAK memakai
+    | cakupan. Yang menentukan ISI berkas adalah PettyCashVisibility yang sama
+    | persis dengan daftar; izin ini hanya menjawab "boleh menarik data keluar
+    | atau tidak", bukan "boleh melihat data siapa".
+    |--------------------------------------------------------------------------
+    */
+    public function exportExcel(Request $request)
+    {
+        try {
+            $user = $request->user();
+
+            if (! $user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_topup_messages.export.forbidden_view'),
+                ], 401);
+            }
+
+            /*
+            | Bahasa judul kolomnya mengikuti layar yang memintanya. Di sini
+            | setLocale() memang dipakai -- berbeda dengan cetakan PDF yang
+            | memakai trans($kunci, [], $bahasa) -- karena judul kolom dibentuk
+            | kelas export yang dipanggil Maatwebsite jauh di luar jangkauan
+            | controller.
+            */
+            $bahasa = strtolower(trim((string) $request->query('lang', 'id')));
+
+            if (! in_array($bahasa, ['id', 'en'], true)) {
+                $bahasa = 'id';
+            }
+
+            app()->setLocale($bahasa);
+
+            /*
+            | DUA GERBANG, dan keduanya wajib. Izin view lebih dulu, syarat
+            | yang sama persis dengan index() -- tanpa ia, akun yang memegang
+            | izin export tetapi tidak memegang izin view tetap menerima
+            | berkasnya lewat kelonggaran penyetuju di PettyCashVisibility.
+            */
+            if (! $user->hasPermission('petty_cash_topup.view')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_topup_messages.export.forbidden_view'),
+                ], 403);
+            }
+
+            if (! $user->hasPermission('petty_cash_topup.export')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_topup_messages.export.forbidden'),
+                ], 403);
+            }
+
+            /*
+            | Aturannya SAMA PERSIS dengan daftar, tanpa per_page dan page:
+            | export tidak berhalaman.
+            */
+            $validated = $request->validate([
+                'search' => ['nullable', 'string', 'max:100'],
+                'status' => ['nullable', 'string', 'max:30'],
+                'branch' => ['nullable', 'integer'],
+                'department' => ['nullable', 'integer'],
+                'date_from' => ['nullable', 'date'],
+                'date_to' => ['nullable', 'date', 'after_or_equal:date_from'],
+                'lang' => ['nullable', 'string', 'max:5'],
+            ]);
+
+            $context = PettyCashVisibility::context($user, 'petty_cash_topup.view');
+
+            $query = PettyCashTopup::query()->with([
+                'branchData:id,nama_cabang,inisial_cabang',
+                'departmentData:id,kode,nama',
+                'creator:id,name',
+
+                /*
+                | items(), bukan itemsAktif(): top up yang ditolak atau
+                | dibatalkan sudah melepaskan seluruh dokumen dasarnya, dan
+                | justru dokumen itu yang paling sering ditanyakan di laporan.
+                */
+                'items.pettyCash:id,petty_cash_number',
+
+                /*
+                | Dokumen yang menariknya ke pembukuan. Satu kueri untuk
+                | seluruh baris, bukan satu per baris.
+                */
+                'jurnalUmumHidup',
+            ]);
+
+            PettyCashVisibility::apply($query, $user, $context, self::TABEL, self::TABEL_APPROVAL);
+
+            $this->terapkanPenyaringDaftar($query, $validated);
+
+            $data = $query
+                ->orderByDesc('date')
+                ->orderByDesc('id')
+                ->get();
+
+            $namaBerkas = __('petty_cash_topup_messages.export.filename')
+                . '_' . now()->format('Ymd_His')
+                . '.xlsx';
+
+            return Excel::download(
+                new PettyCashTopupExport($data),
+                $namaBerkas,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('[PETTY CASH TOPUP] Export excel error', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'request' => $request->all(),
+                'user_id' => $request->user()?->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('petty_cash_topup_messages.export.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
+    }
+
     public function show(string $publicId, Request $request): JsonResponse
     {
         $user = $request->user();
@@ -204,6 +399,8 @@ class PettyCashTopupController extends Controller
             'rejecter:id,name',
             'approvals',
             'ceiling',
+            'attachments.uploader:id,name',
+            'jurnalUmumHidup',
             'revisions.returnedBy:id,name',
             'revisions.resubmittedBy:id,name',
         ]);
@@ -241,28 +438,31 @@ class PettyCashTopupController extends Controller
                 |--------------------------------------------------------------
                 | Dokumen yang jadi dasarnya
                 |--------------------------------------------------------------
-                | DISUSUN ULANG, bukan salinan beku. Yang tersimpan di dokumen
-                | hanya rentangnya; daftar petty cash-nya dihitung lagi dari
-                | rentang itu setiap kali modal detail dibuka.
+                | SALINAN BEKU, sejak 17 Desember 2026. Dokumen petty cash yang
+                | ditanggung top up ini direkam di petty_cash_topup_items pada
+                | saat ia disimpan, jadi yang dibaca di sini daftar yang
+                | benar-benar ia pegang -- bukan hasil hitung ulang yang bisa
+                | berubah isinya setiap kali modal detail dibuka.
                 |
-                | Akibatnya harus disebut apa adanya di layar: pada rentang
-                | yang ujungnya belum lewat, dokumen yang diterima sesudah
-                | pengajuannya akan ikut muncul di sini -- padahal uangnya
-                | tidak termasuk yang diganti. Selama nominalnya masih
-                | dihitung dari plafon dikurangi saldo, daftar ini keterangan,
-                | bukan rincian.
+                | Jatuh kembali ke perhitungan dari rentang hanya untuk dokumen
+                | yang terbit SEBELUM tabel itu ada dan tidak ikut terisi
+                | mundur: yang sudah ditolak atau dibatalkan. Untuk dokumen
+                | seperti itu peringatan lamanya masih berlaku -- daftarnya
+                | keterangan, bukan rincian.
                 |
                 | Rentang yang tidak pernah direkam menghasilkan null, bukan
                 | daftar kosong: keduanya berbeda arti, dan layar
                 | membedakannya.
                 */
-                'basis_documents' => ($dokumen->basis_from && $dokumen->basis_to)
-                    ? $this->dokumenDasar(
-                        (int) $dokumen->branch,
-                        Carbon::parse($dokumen->basis_from)->startOfDay(),
-                        Carbon::parse($dokumen->basis_to)->endOfDay(),
-                    )->all()
-                    : null,
+                'basis_documents' => $this->dokumenTersimpan($dokumen)
+                    ?? (($dokumen->basis_from && $dokumen->basis_to)
+                        ? $this->dokumenDasar(
+                            (int) $dokumen->branch,
+                            Carbon::parse($dokumen->basis_from)->startOfDay(),
+                            Carbon::parse($dokumen->basis_to)->endOfDay(),
+                            $dokumen->id,
+                        )->all()
+                        : null),
 
                 /*
                 | Riwayat revisinya: putaran pertama apa, kedua apa, dan apa
@@ -288,6 +488,29 @@ class PettyCashTopupController extends Controller
                 'balance_now' => $dokumen->ceiling
                     ? $this->ledger->balance($dokumen->ceiling->id)
                     : null,
+
+                /*
+                |--------------------------------------------------------------
+                | Lampiran
+                |--------------------------------------------------------------
+                | Hanya di sini, tidak di baris(): daftar berisi 100 baris
+                | tidak perlu memuat nama berkasnya, dan yang dibutuhkannya --
+                | ADA atau TIDAK ADA bukti -- sudah dijawab attachment_count.
+                |
+                | url disusun model, bukan di sini. Dua tempat yang menyusun
+                | alamat yang sama akan berpisah jalan pada hari disk-nya
+                | berganti.
+                */
+                'attachments' => $dokumen->attachments->map(fn (PettyCashTopupAttachment $berkas) => [
+                    'id' => $berkas->id,
+                    'filename' => $berkas->filename,
+                    'original_filename' => $berkas->original_filename,
+                    'mime_type' => $berkas->mime_type,
+                    'file_size' => (int) $berkas->file_size,
+                    'url' => $berkas->url,
+                    'uploaded_by_name' => $berkas->uploader?->name,
+                    'uploaded_at' => $berkas->created_at,
+                ])->values(),
 
                 'approvals' => $dokumen->approvals
                     ->sortBy([['step_order', 'asc'], ['id', 'asc']])
@@ -371,7 +594,7 @@ class PettyCashTopupController extends Controller
 
         $berjalan = PettyCashTopup::query()
             ->where('petty_cash_ceiling_id', $plafon->id)
-            ->whereIn('status', PettyCashTopup::statusBerjalan())
+            ->berjalan()
             ->when($kecuali !== null, fn ($q) => $q->whereKeyNot($kecuali))
             ->first();
 
@@ -437,6 +660,15 @@ class PettyCashTopupController extends Controller
             'branch' => ['required', 'integer', 'min:1'],
             'from' => ['required', 'date'],
             'to' => ['required', 'date', 'after_or_equal:from'],
+
+            /*
+            | Dokumen yang sedang DISUNTING, kalau ada.
+            |
+            | Petty cash yang sudah dipegangnya tidak boleh disembunyikan
+            | dari pemiliknya sendiri -- tanpa pengecualian ini, membuka
+            | halaman Ubah menghasilkan daftar kosong.
+            */
+            'exclude' => ['nullable', 'string'],
         ]);
 
         $branchId = (int) $validated['branch'];
@@ -470,7 +702,21 @@ class PettyCashTopupController extends Controller
         $dari = Carbon::parse($validated['from'])->startOfDay();
         $sampai = Carbon::parse($validated['to'])->endOfDay();
 
-        $baris = $this->dokumenDasar($branchId, $dari, $sampai);
+        /*
+        | Pengecualian yang tidak terbaca diperlakukan sebagai tidak ada --
+        | bukan galat. Pola yang sama dengan ceilingState().
+        */
+        $kecuali = null;
+
+        if (($validated['exclude'] ?? null) !== null) {
+            try {
+                $kecuali = (int) Crypt::decryptString($validated['exclude']);
+            } catch (DecryptException) {
+                $kecuali = null;
+            }
+        }
+
+        $baris = $this->dokumenDasar($branchId, $dari, $sampai, $kecuali);
 
         return response()->json([
             'success' => true,
@@ -504,8 +750,12 @@ class PettyCashTopupController extends Controller
      * menyebut lima dokumen sementara detailnya menyebut empat -- tanpa satu
      * pun galat yang memberi tahu mana yang benar.
      */
-    private function dokumenDasar(int $branchId, Carbon $dari, Carbon $sampai): Collection
-    {
+    private function dokumenDasar(
+        int $branchId,
+        Carbon $dari,
+        Carbon $sampai,
+        ?int $kecualiTopupId = null,
+    ): Collection {
         return PettyCash::query()
             ->withCount('claims')
             ->whereNull('deleted_at')
@@ -513,6 +763,31 @@ class PettyCashTopupController extends Controller
             ->where('status', PettyCash::STATUS_RECEIVED)
             ->whereNotNull('received_at')
             ->whereBetween('received_at', [$dari, $sampai])
+
+            /*
+            | Yang sudah dipegang top up lain tidak ditawarkan lagi.
+            |
+            | Syaratnya released_at, bukan status top up-nya: status berubah
+            | di banyak tempat, sementara nisan itu ditulis di satu tempat
+            | saja -- dan ia pula yang dibaca indeks parsial
+            | petty_cash_topup_items_document_active_unique. Dua pemeriksaan
+            | yang menjawab pertanyaan sama tetapi berbeda bentuk akan
+            | berpisah jalan, dan yang kalah adalah yang di PHP.
+            |
+            | $kecualiTopupId dipakai halaman Ubah: dokumen yang sedang
+            | disunting tidak boleh menyembunyikan petty cash-nya sendiri,
+            | atau daftarnya mendadak kosong begitu formulirnya dibuka.
+            */
+            ->whereNotExists(function ($q) use ($kecualiTopupId) {
+                $q->selectRaw('1')
+                    ->from('petty_cash_topup_items as pcti')
+                    ->whereColumn('pcti.petty_cash_id', 'petty_cashes.id')
+                    ->whereNull('pcti.released_at');
+
+                if ($kecualiTopupId !== null) {
+                    $q->where('pcti.petty_cash_topup_id', '!=', $kecualiTopupId);
+                }
+            })
             ->with([
                 'departmentData:id,nama,kode',
                 'claimRequester:id,name',
@@ -522,35 +797,84 @@ class PettyCashTopupController extends Controller
             ->orderBy('received_at')
             ->orderBy('id')
             ->get()
-            ->map(fn (PettyCash $pc): array => [
-                'id' => $pc->id,
-                'public_id' => $pc->encrypted_id,
-                'petty_cash_number' => $pc->petty_cash_number,
-
-                /* Tanggal dokumennya, dipakai layar sebagai keterangan. */
-                'date' => optional($pc->date)->toDateString(),
-
-                /* Yang menentukan masuk tidaknya ia ke dalam rentang. */
-                'received_at' => optional($pc->received_at)->toDateTimeString(),
-
-                'department' => $pc->departmentData?->kode ?? '-',
-                'department_name' => $pc->departmentData?->nama ?? '-',
-                'department_id' => $pc->department_id,
-
-                /*
-                | Pemohon claim-nya, bukan pembuat dokumennya. Pada formulir
-                | yang diwakilkan keduanya memang berbeda orang -- dan yang
-                | uangnya diganti adalah yang pertama.
-                */
-                'requester' => $pc->claimRequester?->name ?? $pc->creator?->name ?? '-',
-
-                /* Siapa yang menyatakan uangnya sudah ia terima. */
-                'received_by_name' => $pc->receiver?->name ?? '-',
-
-                'total_amount' => (float) $pc->total_amount,
-                'claim_count' => (int) ($pc->claims_count ?? 0),
-            ])
+            ->map(fn (PettyCash $pc): array => $this->barisPettyCash($pc))
             ->values();
+    }
+
+    /**
+     * Satu dokumen petty cash dalam bentuk yang dibaca layar.
+     *
+     * Dipisah karena dipanggil dua jalur yang berbeda asalnya: formulir,
+     * yang menghitungnya dari rentang, dan modal detail, yang membacanya
+     * dari petty_cash_topup_items. Kedua jalur WAJIB menghasilkan bentuk
+     * yang sama -- layar menggambar keduanya dengan satu komponen.
+     */
+    private function barisPettyCash(PettyCash $pc): array
+    {
+        return [
+            'id' => $pc->id,
+            'public_id' => $pc->encrypted_id,
+            'petty_cash_number' => $pc->petty_cash_number,
+
+            /* Tanggal dokumennya, dipakai layar sebagai keterangan. */
+            'date' => optional($pc->date)->toDateString(),
+
+            /* Yang menentukan masuk tidaknya ia ke dalam rentang. */
+            'received_at' => optional($pc->received_at)->toDateTimeString(),
+
+            'department' => $pc->departmentData?->kode ?? '-',
+            'department_name' => $pc->departmentData?->nama ?? '-',
+            'department_id' => $pc->department_id,
+
+            /*
+            | Pemohon claim-nya, bukan pembuat dokumennya. Pada formulir yang
+            | diwakilkan keduanya memang berbeda orang -- dan yang uangnya
+            | diganti adalah yang pertama.
+            */
+            'requester' => $pc->claimRequester?->name ?? $pc->creator?->name ?? '-',
+
+            /* Siapa yang menyatakan uangnya sudah ia terima. */
+            'received_by_name' => $pc->receiver?->name ?? '-',
+
+            'total_amount' => (float) $pc->total_amount,
+            'claim_count' => (int) ($pc->claims_count ?? 0),
+        ];
+    }
+
+    /**
+     * Dokumen petty cash yang BENAR-BENAR ditanggung sebuah top up.
+     *
+     * Dibaca dari petty_cash_topup_items, termasuk baris yang sudah dilepas
+     * -- top up yang ditolak tetap harus bisa menyebut apa saja yang pernah
+     * ia tanggung.
+     *
+     * Mengembalikan null kalau dokumennya belum punya satu baris pun. Itu
+     * bukan "kosong": top up yang terbit sebelum tabel ini ada memang tidak
+     * pernah merekam daftarnya, dan jawabannya disusun ulang dari rentang
+     * seperti sebelumnya.
+     */
+    private function dokumenTersimpan(PettyCashTopup $dokumen): ?array
+    {
+        $items = $dokumen->items()
+            ->with(['pettyCash' => function ($q) {
+                $q->withCount('claims')->with([
+                    'departmentData:id,nama,kode',
+                    'claimRequester:id,name',
+                    'creator:id,name',
+                    'receiver:id,name',
+                ]);
+            }])
+            ->get();
+
+        if ($items->isEmpty()) {
+            return null;
+        }
+
+        return $items
+            ->filter(fn ($item) => $item->pettyCash !== null)
+            ->map(fn ($item) => $this->barisPettyCash($item->pettyCash))
+            ->values()
+            ->all();
     }
 
     public function store(Request $request): JsonResponse
@@ -579,7 +903,7 @@ class PettyCashTopupController extends Controller
             */
             'basis_from' => ['nullable', 'date', 'required_with:basis_to'],
             'basis_to' => ['nullable', 'date', 'required_with:basis_from', 'after_or_equal:basis_from'],
-        ]);
+        ] + $this->aturanLampiran(), $this->pesanLampiran(), $this->atributLampiran($request));
 
         $branchId = (int) $validated['branch'];
 
@@ -589,6 +913,16 @@ class PettyCashTopupController extends Controller
                 'message' => 'Anda bukan pemegang kas kecil cabang tersebut.',
             ], 403);
         }
+
+        /*
+        | Jalur berkas yang SUDAH tertulis ke disk.
+        |
+        | Rollback mengembalikan barisnya, bukan berkasnya -- jadi yang
+        | terlanjur tertulis harus dibuang sendiri di setiap jalur keluar
+        | yang gagal. Tanpa ini, setiap penyimpanan yang tertahan indeks
+        | meninggalkan berkas yatim yang tidak ditunjuk baris mana pun.
+        */
+        $berkasTertulis = [];
 
         DB::beginTransaction();
 
@@ -642,6 +976,19 @@ class PettyCashTopupController extends Controller
                 'created_by' => $user->id,
             ]);
 
+            /*
+            | Dokumen dasarnya dikunci di sini, di dalam transaksi yang sama.
+            |
+            | Kalau indeks petty_cash_topup_items_document_active_unique
+            | menahan -- petty cash yang sama sudah dipegang top up lain
+            | pada detik yang sama -- seluruh penyimpanan ini batal. Itu
+            | memang yang dikehendaki: top up yang lahir tanpa penguncian
+            | akan menawarkan uang yang sama untuk diganti dua kali.
+            */
+            $this->sinkronItem($dokumen);
+
+            $jumlahLampiran = $this->simpanLampiran($dokumen, $request, $user, $berkasTertulis);
+
             DB::commit();
 
             return response()->json([
@@ -651,10 +998,30 @@ class PettyCashTopupController extends Controller
                     'public_id' => $dokumen->encrypted_id,
                     'topup_number' => $dokumen->topup_number,
                     'amount' => (float) $dokumen->amount,
+                    'attachment_count' => $jumlahLampiran,
                 ],
             ], 201);
+        } catch (ValidationException $e) {
+            /*
+            | Kegagalan lampiran dari simpanLampiran().
+            |
+            | Ditangkap SEBELUM \Throwable, dan dijawab 422 beserta kalimat
+            | yang sudah disusun di sana. Tanpa cabang ini ia jatuh ke catch
+            | terakhir dan terbaca sebagai galat server -- layar menampilkan
+            | "terjadi kesalahan" dan menyembunyikan satu-satunya keterangan
+            | yang bisa dikerjakan pengunggahnya.
+            */
+            DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
+
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->implode(' '),
+                'errors' => $e->errors(),
+            ], 422);
         } catch (\Illuminate\Database\QueryException $e) {
             DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
 
             /*
             | Indeks "satu top up berjalan per plafon" yang menahan. Dijawab
@@ -669,9 +1036,18 @@ class PettyCashTopupController extends Controller
                 ], 422);
             }
 
+            if (str_contains($e->getMessage(), 'petty_cash_topup_items_document_active_unique')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ada dokumen petty cash di rentang ini yang baru saja '
+                        . 'ditarik top up lain. Muat ulang daftarnya, lalu simpan lagi.',
+                ], 422);
+            }
+
             return $this->gagal('store', $e);
         } catch (\Throwable $e) {
             DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
 
             return $this->gagal('store', $e);
         }
@@ -702,7 +1078,18 @@ class PettyCashTopupController extends Controller
             */
             'basis_from' => ['nullable', 'date', 'required_with:basis_to'],
             'basis_to' => ['nullable', 'date', 'required_with:basis_from', 'after_or_equal:basis_from'],
-        ]);
+        ] + $this->aturanLampiran(), $this->pesanLampiran(), $this->atributLampiran($request));
+
+        /* Lihat keterangannya di store(). */
+        $berkasTertulis = [];
+
+        /*
+        | Jalur berkas LAMA yang barisnya dibuang di dalam transaksi.
+        |
+        | Berkasnya sendiri baru dibuang sesudah commit: rollback bisa
+        | mengembalikan barisnya, tidak ada yang bisa mengembalikan berkasnya.
+        */
+        $berkasMenungguDibuang = [];
 
         DB::beginTransaction();
 
@@ -779,7 +1166,29 @@ class PettyCashTopupController extends Controller
                 $revisiBerjalan = $dokumen->openRevision();
             }
 
+            /*
+            | Dibuang dulu, baru yang baru ditambahkan.
+            |
+            | Urutan ini penting bagi orang yang mengganti satu bukti dengan
+            | bukti lain bernama sama: menambahkan lebih dulu membuat dua
+            | baris bernama sama berdiri bersama sesaat, dan yang membaca
+            | daftarnya di antara keduanya akan mengira buktinya tergandakan.
+            */
+            /*
+            | Rentangnya bisa berubah di sini, jadi daftar terkuncinya ikut
+            | disamakan: yang keluar dilepas, yang masuk dikunci.
+            */
+            $dokumen->refresh();
+            $this->sinkronItem($dokumen);
+
+            $berkasMenungguDibuang = $this->hapusLampiranTerpilih($dokumen, $request);
+
+            $this->simpanLampiran($dokumen, $request, $user, $berkasTertulis);
+
             DB::commit();
+
+            /* Sesudah commit -- lihat keterangan di buangBerkas(). */
+            $this->buangBerkas($berkasMenungguDibuang);
 
             $dokumen->refresh();
 
@@ -808,10 +1217,36 @@ class PettyCashTopupController extends Controller
             ], 200);
         } catch (ModelNotFoundException|DecryptException) {
             DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
 
             return $this->tidakDitemukan();
+        } catch (ValidationException $e) {
+            /* Kegagalan lampiran -- lihat keterangannya di store(). */
+            DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
+
+            return response()->json([
+                'success' => false,
+                'message' => collect($e->errors())->flatten()->implode(' '),
+                'errors' => $e->errors(),
+            ], 422);
+        } catch (\Illuminate\Database\QueryException $e) {
+            DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
+
+            /* Lihat keterangannya di store(). */
+            if (str_contains($e->getMessage(), 'petty_cash_topup_items_document_active_unique')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Ada dokumen petty cash di rentang ini yang baru saja '
+                        . 'ditarik top up lain. Muat ulang daftarnya, lalu simpan lagi.',
+                ], 422);
+            }
+
+            return $this->gagal('update', $e);
         } catch (\Throwable $e) {
             DB::rollBack();
+            $this->buangBerkas($berkasTertulis);
 
             return $this->gagal('update', $e);
         }
@@ -849,6 +1284,16 @@ class PettyCashTopupController extends Controller
                     'message' => 'Hanya pengajuan berstatus draft yang dapat dihapus.',
                 ], 422);
             }
+
+            /*
+            | Dilepas sebelum dokumennya pergi.
+            |
+            | Foreign key-nya memang cascade, tetapi penghapusan di sini soft
+            | delete: barisnya tidak ikut hilang, dan tanpa nisan ini petty
+            | cash-nya akan terkunci selamanya oleh dokumen yang tidak
+            | terlihat siapa pun.
+            */
+            $this->lepaskanItem($dokumen);
 
             $dokumen->delete();
 
@@ -1068,6 +1513,14 @@ class PettyCashTopupController extends Controller
             if (!$setuju) {
                 $this->mesin->rejectCurrentStep($dokumen, $user, $validated['notes']);
 
+                /*
+                | Dokumen petty cash-nya bebas lagi. REJECTED terminal: tidak
+                | ada jalan kembali dari sini, jadi menahan dokumennya hanya
+                | membuat uang yang sudah diterima orang tidak bisa diganti
+                | top up mana pun.
+                */
+                $this->lepaskanItem($dokumen);
+
                 DB::commit();
 
                 app(PettyCashNotificationService::class)
@@ -1082,17 +1535,19 @@ class PettyCashTopupController extends Controller
 
             $hasil = $this->mesin->approveCurrentStep($dokumen, $user, $validated['notes'] ?? null);
 
-            $saldoSesudah = null;
-
             /*
-            | Disetujui penuh berarti uangnya dilepas. Saldo bertambah di sini,
-            | dalam transaksi yang sama dengan persetujuannya -- tidak ada
-            | keadaan di mana dokumen tercatat disetujui tetapi saldonya tidak
-            | bertambah.
+            | SALDO TIDAK DIISI DI SINI.
+            |
+            | Sampai 15 Desember 2026, persetujuan terakhir langsung mencatat
+            | baris TOPUP di buku mutasi dan saldo plafon kembali penuh saat
+            | itu juga. Sekarang tidak lagi: pengisiannya menunggu Jurnal
+            | Umum atas dokumen ini disetujui penuh.
+            |
+            | Jadi yang terjadi di sini hanyalah dokumennya berubah status
+            | menjadi APPROVED. Selama credited_at-nya masih NULL, ia tetap
+            | memegang jatah satu top up per plafon -- lihat
+            | PettyCashTopup::scopeBerjalan().
             */
-            if ($hasil['is_final_approved'] ?? false) {
-                $saldoSesudah = $this->pettyCash->applyApprovedTopup($dokumen->fresh(), $user);
-            }
 
             DB::commit();
 
@@ -1107,15 +1562,23 @@ class PettyCashTopupController extends Controller
                 $notif->notifyApprovalRequest($dokumen);
             }
 
+            $selesai = (bool) ($hasil['is_final_approved'] ?? false);
+
             return response()->json([
                 'success' => true,
-                'message' => $saldoSesudah !== null
-                    ? 'Top up disetujui. Saldo kas kecil sudah bertambah.'
+                'message' => $selesai
+                    ? 'Top up disetujui. Saldo kas kecil bertambah setelah Jurnal Umum atas dokumen ini disetujui.'
                     : 'Pengajuan top up berhasil disetujui.',
                 'data' => [
                     'public_id' => $dokumen->encrypted_id,
                     'status' => $dokumen->status,
-                    'balance_after' => $saldoSesudah,
+
+                    /*
+                    | Tetap dikirim supaya bentuk jawabannya tidak berubah bagi
+                    | layar yang membacanya. Selalu null sekarang: tidak ada
+                    | saldo baru yang bisa dilaporkan dari sini.
+                    */
+                    'balance_after' => null,
                 ],
             ], 200);
         } catch (ValidationException $e) {
@@ -1162,25 +1625,63 @@ class PettyCashTopupController extends Controller
             }
 
             /*
-            | Yang sudah disetujui penuh tidak bisa dibatalkan: saldonya sudah
-            | bertambah dan uangnya sudah dikirim. Yang tersedia untuk keadaan
-            | itu adalah penyesuaian saldo yang tercatat alasannya.
+            |------------------------------------------------------------------
+            | Yang sudah disetujui penuh: BISA, selama belum dijurnal
+            |------------------------------------------------------------------
+            | Pintu ini dibuka 17 Desember 2026. Sebelumnya tertutup rapat
+            | karena persetujuan penuh langsung mengisi saldo, sehingga
+            | membatalkan berarti menarik kembali uang yang sudah masuk buku
+            | mutasi. Sejak pengisian saldo pindah ke Jurnal Umum, top up yang
+            | APPROVED belum menyentuh saldo apa pun.
+            |
+            | PENJAGANYA: Jurnal Umum yang masih hidup atas dokumen ini.
+            |
+            | DRAFT pun menutup pintu ini, dan itu bukan kelebihan jaga.
+            | Jurnal Umum dikirim ke Accurate SEJAK DRAFT -- jadi begitu
+            | seseorang menariknya, dokumennya sudah berdiri di pembukuan
+            | dengan nominal dan nomor top up ini. Membatalkan top up-nya
+            | dari sini meninggalkan jurnal di Accurate yang menunjuk
+            | pengajuan yang sudah tidak berlaku, dan tidak ada satu pun layar
+            | di sini yang akan memberi tahu siapa pun tentangnya.
+            |
+            | Yang ditolak atau dibatalkan TIDAK menahan: keduanya sudah
+            | melepaskan dokumen sumbernya, dan top up ini memang bebas lagi.
+            | Syaratnya ada di relasi jurnalUmumHidup().
+            |
+            | Yang saldonya SUDAH terisi juga ditahan, lewat jalan yang sama:
+            | credited_at hanya terisi oleh persetujuan terakhir Jurnal Umum,
+            | dan jurnal yang menyetujuinya pasti masih hidup.
             */
             if (strtoupper((string) $dokumen->status) === PettyCashTopup::STATUS_APPROVED) {
-                DB::rollBack();
+                $jurnal = $this->jurnalUmumHidup($dokumen);
 
-                return response()->json([
-                    'success' => false,
-                    'message' => 'Top up yang sudah disetujui penuh tidak dapat dibatalkan. '
-                        . 'Saldonya sudah bertambah; yang tersedia adalah penyesuaian saldo kas kecil.',
-                ], 422);
+                if ($jurnal) {
+                    DB::rollBack();
+
+                    /*
+                    | Kalimatnya pindah ke App\Support\DocumentChainGuard pada
+                    | 22 Desember 2026. Sebelumnya ia dirangkai di sini dengan
+                    | tangan dan karena itu berbahasa Indonesia saja -- satu-
+                    | satunya pesan penolakan di modul ini yang tidak ikut
+                    | berganti bahasa.
+                    */
+                    return response()->json([
+                        'success' => false,
+                        'message' => DocumentChainGuard::message(
+                            __('document_chain.module.petty_cash_topup'),
+                            __('document_chain.module.journal_voucher'),
+                            $jurnal,
+                            'voucher_number',
+                        ),
+                    ], 422);
+                }
             }
 
             /*
             |------------------------------------------------------------------
-            | HANYA dokumen yang dikembalikan untuk direvisi
+            | Dua status saja: yang direvisi dan yang disetujui penuh
             |------------------------------------------------------------------
-            | Dua status sengaja TIDAK di sini, dan keduanya punya pintu
+            | Dua status lain sengaja TIDAK di sini, dan keduanya punya pintu
             | keluarnya masing-masing.
             |
             | DRAFT -- pakai HAPUS. Draft belum pernah diajukan ke siapa pun
@@ -1201,9 +1702,15 @@ class PettyCashTopupController extends Controller
             | dilanjutkan tidak harus memperbaikinya dulu supaya bisa
             | mengakhirinya. Menghapusnya TIDAK boleh di situ, dan itu diatur
             | di destroy(): nomornya sudah resmi terbit.
+            |
+            | APPROVED ikut di sini sejak 17 Desember 2026, dengan penjaganya
+            | sendiri -- lihat blok di atas.
             |------------------------------------------------------------------
             */
-            if (strtoupper((string) $dokumen->status) !== PettyCashTopup::STATUS_NEED_REVISION) {
+            if (!in_array(strtoupper((string) $dokumen->status), [
+                PettyCashTopup::STATUS_NEED_REVISION,
+                PettyCashTopup::STATUS_APPROVED,
+            ], true)) {
                 DB::rollBack();
 
                 return response()->json([
@@ -1220,6 +1727,13 @@ class PettyCashTopupController extends Controller
                 'cancelled_at' => now(),
                 'cancellation_notes' => $this->bersihkan($validated['notes']),
             ]);
+
+            /*
+            | Dokumen petty cash-nya bebas lagi, sama seperti jalur Tolak.
+            | CANCELLED juga terminal: dokumen ini tidak akan pernah menjadi
+            | pengganti uang siapa pun.
+            */
+            $this->lepaskanItem($dokumen);
 
             DB::commit();
 
@@ -1428,6 +1942,16 @@ class PettyCashTopupController extends Controller
         $approverAktif = $status === PettyCashTopup::STATUS_IN_PROGRESS
             && $this->mesin->getUserCurrentApproval($row, $user) !== null;
 
+        /*
+        | Jurnal Umum yang sudah menarik dokumen ini, bila ada.
+        |
+        | Dibaca SEKALI pula, dan dua kunci bergantung padanya: penanda di
+        | layar dan syarat tombol Batalkan. Keduanya harus menjawab hal yang
+        | sama -- tombol yang muncul padahal jurnalnya ada hanya mengantar
+        | orang ke penolakan yang bisa dicegah sejak di layar.
+        */
+        $jurnal = $this->jurnalUmumHidup($row);
+
         return [
             'public_id' => $row->encrypted_id,
             'topup_number' => $row->topup_number,
@@ -1466,6 +1990,48 @@ class PettyCashTopupController extends Controller
             'final_approved_by' => $row->finalApprover?->name,
 
             /*
+            | Kapan saldo plafon benar-benar diisi dari dokumen ini.
+            |
+            | NULL pada dokumen yang sudah APPROVED bukan kelalaian: sejak
+            | 16 Desember 2026 persetujuan top up tidak lagi mengisi saldo,
+            | dan pengisiannya menunggu Jurnal Umum atas dokumen ini. Layar
+            | memakainya untuk memilih antara "akan ditambah" dan "sudah
+            | ditambahkan" -- dua kalimat yang sebelumnya cukup ditebak dari
+            | status, dan sekarang tidak lagi.
+            */
+            'credited_at' => $row->credited_at,
+
+            /*
+            |------------------------------------------------------------------
+            | Sudah ditarik ke Jurnal Umum atau belum
+            |------------------------------------------------------------------
+            | Dikirim sebagai KEADAAN, bukan sebagai kalimat jadi: kalimatnya
+            | milik layar dan berbeda menurut bahasanya, sedangkan yang
+            | diputuskan server adalah faktanya.
+            |
+            | Nomor dan statusnya ikut, karena orang yang melihat penanda ini
+            | akan langsung bertanya "yang mana" dan "sudah sampai mana".
+            */
+            'journal_voucher' => $jurnal ? [
+                'number' => $jurnal->voucher_number,
+                'status' => $jurnal->status,
+            ] : null,
+
+            /*
+            | Ada atau tidak ada bukti, bukan daftarnya.
+            |
+            | Daftar namanya ada di show(). Yang dibutuhkan tabel hanya
+            | angkanya -- dan withCount di index() menjawabnya dengan satu
+            | kueri untuk seluruh halaman, bukan satu per baris.
+            */
+            'attachment_count' => (int) (
+                $row->attachments_count
+                    ?? ($row->relationLoaded('attachments')
+                        ? $row->attachments->count()
+                        : $row->attachments()->count())
+            ),
+
+            /*
             |------------------------------------------------------------------
             | Siapa boleh apa, menurut STATUS
             |------------------------------------------------------------------
@@ -1476,6 +2042,7 @@ class PettyCashTopupController extends Controller
             | DRAFT          : ubah, HAPUS, ajukan -- tanpa batalkan
             | IN PROGRESS    : setujui, tolak, kembalikan (approver aktif saja)
             | NEED REVISION  : ubah, ajukan ulang, BATALKAN -- tanpa hapus
+            | APPROVED       : BATALKAN, selama belum ditarik ke Jurnal Umum
             | selain itu     : tidak ada
             |
             | Hapus dan Batalkan tidak pernah muncul bersama, dan itu bukan
@@ -1508,7 +2075,35 @@ class PettyCashTopupController extends Controller
                     && $user->hasPermission('petty_cash_topup.submit')
                     && $this->bolehBeraksi($user, $row, 'petty_cash_topup.submit'),
 
-                'cancel' => $status === PettyCashTopup::STATUS_NEED_REVISION
+                /*
+                |--------------------------------------------------------------
+                | Batalkan: DUA pintu, bukan satu
+                |--------------------------------------------------------------
+                | NEED REVISION -- dokumennya kembali ke tangan pemohon, dan
+                | di situlah mengakhirinya menjadi haknya lagi.
+                |
+                | APPROVED (sejak 17 Des 2026) -- top up yang sudah disetujui
+                | penuh ternyata keliru. Dulu pintu ini tertutup rapat karena
+                | persetujuan penuh langsung mengisi saldo, jadi membatalkan
+                | berarti menarik kembali uang yang sudah masuk buku mutasi.
+                | Sejak pengisian saldo pindah ke Jurnal Umum, top up yang
+                | APPROVED belum menyentuh saldo apa pun -- dan selama belum,
+                | ia masih bisa diakhiri tanpa meninggalkan mutasi yang perlu
+                | dibalik.
+                |
+                | SYARAT KETIGANYA: belum ditarik ke Jurnal Umum. Draft pun
+                | menutup pintu ini, dan itu disengaja -- lihat keterangan di
+                | cancel().
+                |
+                | DRAFT dan IN PROGRESS tetap di luar: yang pertama cukup
+                | dihapus, yang kedua ada di meja approver dan hanya bisa
+                | dihentikan lewat Tolak.
+                */
+                'cancel' => in_array($status, [
+                    PettyCashTopup::STATUS_NEED_REVISION,
+                    PettyCashTopup::STATUS_APPROVED,
+                ], true)
+                    && !($status === PettyCashTopup::STATUS_APPROVED && $jurnal !== null)
                     && $user->hasPermission('petty_cash_topup.cancel')
                     && $this->bolehBeraksi($user, $row, 'petty_cash_topup.cancel'),
 
@@ -1549,6 +2144,339 @@ class PettyCashTopupController extends Controller
             'success' => false,
             'message' => 'Pengajuan top up tidak ditemukan.',
         ], 404);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Aturan validasi lampiran
+    |--------------------------------------------------------------------------
+    | Satu badan untuk store() dan update(). Dua tempat yang menuliskan batas
+    | yang sama akan berpisah jalan pada suntingan berikutnya, dan yang
+    | menemukannya adalah orang yang berkasnya ditolak di satu layar lalu
+    | diterima di layar lain tanpa sebab yang bisa diterangkan.
+    |
+    | 'attachments' => array dan 'attachments.*' => file diperiksa KEDUANYA.
+    | Tanpa aturan pada induknya, kiriman berupa teks biasa lolos sebagai
+    | "bukan array" tanpa galat apa pun lalu diam-diam diabaikan.
+    |
+    | @return array<string, array<int, string>>
+    */
+    private function aturanLampiran(): array
+    {
+        return [
+            'attachments' => ['nullable', 'array'],
+            'attachments.*' => [
+                'file',
+                'mimes:' . self::ATTACHMENT_MIMES,
+                'max:' . self::ATTACHMENT_MAX_KB,
+            ],
+
+            /*
+            | Id lampiran lama yang hendak dibuang, dikirim sebagai JSON --
+            | bentuk yang sama dengan Claim, supaya layar yang sudah tahu
+            | caranya tidak perlu belajar bentuk kedua.
+            */
+            'deleted_attachment_ids' => ['nullable', 'string'],
+        ];
+    }
+
+    /**
+     * Kalimat untuk tiap aturan lampiran, menggantikan bawaan Laravel.
+     *
+     * Bawaannya menyebut "attachments.0" -- yang tidak berarti apa pun bagi
+     * orang yang baru saja memilih tiga berkas dan tidak tahu mana yang
+     * dihitung nomor nol.
+     *
+     * @return array<string, string>
+     */
+    private function pesanLampiran(): array
+    {
+        return [
+            'attachments.array' => 'Daftar lampiran tidak terbaca. Muat ulang halaman, lalu pilih berkasnya lagi.',
+            'attachments.*.file' => ':attribute tidak diterima server sebagai berkas yang utuh. Unggah ulang berkasnya.',
+            'attachments.*.uploaded' => ':attribute gagal diunggah ke server. Unggah ulang berkasnya.',
+            'attachments.*.mimes' => ':attribute bukan gambar maupun PDF.'
+                . ' Yang bisa dilampirkan hanya JPG, JPEG, PNG, dan PDF.',
+            'attachments.*.max' => ':attribute melebihi batas ' . self::ATTACHMENT_MAX_KB . ' KB per lampiran.'
+                . ' Kompres gambarnya, atau pecah PDF-nya, lalu unggah ulang.',
+        ];
+    }
+
+    /**
+     * Nama tiap berkas, supaya pesannya menyebut berkas yang dimaksud.
+     *
+     * Disusun dari isi request, bukan daftar tetap: nama berkasnya baru
+     * diketahui saat kirimannya tiba.
+     *
+     * @return array<string, string>
+     */
+    private function atributLampiran(Request $request): array
+    {
+        $nama = [];
+
+        foreach ((array) $request->file('attachments') as $urut => $berkas) {
+            $nama["attachments.{$urut}"] = 'Lampiran "' . (
+                $berkas instanceof UploadedFile
+                    ? ($berkas->getClientOriginalName() ?: $berkas->getFilename())
+                    : '-'
+            ) . '"';
+        }
+
+        return $nama;
+    }
+
+    /**
+     * Menuliskan berkas yang diunggah ke disk beserta barisnya.
+     *
+     * Jalur berkas yang SUDAH tertulis dikumpulkan ke $tertulis supaya
+     * pemanggilnya bisa membuangnya lagi bila transaksinya batal. Tanpa itu,
+     * penyimpanan yang gagal di tengah meninggalkan berkas yatim di disk --
+     * tidak ada baris yang menunjuknya, dan tidak ada yang akan menemukannya.
+     *
+     * @param  array<int, string>  $tertulis
+     * @return int  banyaknya lampiran yang tersimpan
+     */
+    private function simpanLampiran(
+        PettyCashTopup $dokumen,
+        Request $request,
+        $user,
+        array &$tertulis,
+    ): int {
+        $berkasAll = array_filter(
+            (array) $request->file('attachments'),
+            fn ($b) => $b instanceof UploadedFile,
+        );
+
+        if ($berkasAll === []) {
+            return 0;
+        }
+
+        $tersimpan = 0;
+
+        foreach ($berkasAll as $berkas) {
+            /*
+            | Berkas yang lolos validasi tetapi ternyata tidak utuh saat
+            | hendak dituliskan. Dulu dilewati begitu saja di modul lain --
+            | dokumennya tersimpan, buktinya tidak, dan tidak ada yang
+            | menyebutkannya. Di sini ia MENGGAGALKAN penyimpanan.
+            */
+            if (!$berkas->isValid()) {
+                throw ValidationException::withMessages([
+                    'attachments' => [
+                        'Lampiran "' . $berkas->getClientOriginalName() . '" tidak sampai di server'
+                            . ' dalam keadaan utuh. Penyimpanan dibatalkan supaya dokumennya tidak'
+                            . ' tersimpan tanpa bukti itu. Unggah ulang berkasnya.',
+                    ],
+                ]);
+            }
+
+            $asli = $berkas->getClientOriginalName() ?: $berkas->getFilename();
+
+            /*
+            | Nama di disk disusun sendiri, tidak memakai nama aslinya.
+            |
+            | Nama asli bisa memuat apa saja -- spasi, tanda kutip, huruf non
+            | latin, bahkan '../'. Yang disimpan di disk dibersihkan; nama
+            | aslinya tetap utuh di kolom original_filename, dan itulah yang
+            | dibaca layar.
+            */
+            $ekstensi = strtolower($berkas->getClientOriginalExtension() ?: 'bin');
+            $bersih = preg_replace('/[^A-Za-z0-9_\-]/', '_', pathinfo($asli, PATHINFO_FILENAME) ?: 'lampiran');
+            $namaDisk = now()->format('YmdHis') . '_' . uniqid() . '_' . $bersih . '.' . $ekstensi;
+
+            $jalur = $berkas->storeAs(self::ATTACHMENT_PATH, $namaDisk, 'public');
+
+            if (!$jalur) {
+                throw ValidationException::withMessages([
+                    'attachments' => [
+                        'Server gagal menyimpan lampiran "' . $asli . '" ke disk.'
+                            . ' Penyimpanan dibatalkan. Coba lagi, dan hubungi IT bila berulang.',
+                    ],
+                ]);
+            }
+
+            $tertulis[] = $jalur;
+
+            PettyCashTopupAttachment::create([
+                'petty_cash_topup_id' => $dokumen->id,
+                'filename' => $namaDisk,
+                'original_filename' => $asli,
+                'mime_type' => $berkas->getClientMimeType(),
+                'file_size' => $berkas->getSize(),
+                'filepath' => $jalur,
+                'uploaded_by' => $user?->id,
+            ]);
+
+            $tersimpan++;
+        }
+
+        return $tersimpan;
+    }
+
+    /**
+     * Membuang lampiran lama yang diminta layar.
+     *
+     * Barisnya dibuang di dalam transaksi; BERKASNYA baru dibuang sesudah
+     * commit, lewat jalur yang dikembalikan di sini. Urutan itu disengaja:
+     * berkas yang sudah terlanjur terhapus tidak bisa dikembalikan oleh
+     * rollback mana pun.
+     *
+     * @return array<int, string>  jalur berkas yang menunggu dibuang
+     */
+    private function hapusLampiranTerpilih(PettyCashTopup $dokumen, Request $request): array
+    {
+        $mentah = $request->input('deleted_attachment_ids');
+
+        if (!is_string($mentah) || trim($mentah) === '') {
+            return [];
+        }
+
+        $id = json_decode($mentah, true);
+
+        if (!is_array($id)) {
+            return [];
+        }
+
+        $id = array_values(array_filter(array_map('intval', $id), fn (int $n): bool => $n > 0));
+
+        if ($id === []) {
+            return [];
+        }
+
+        /*
+        | Disaring menurut dokumennya, bukan menurut id saja. Tanpa syarat
+        | itu, siapa pun yang boleh mengubah satu top up bisa membuang
+        | lampiran milik top up orang lain hanya dengan menebak nomornya.
+        */
+        $baris = PettyCashTopupAttachment::query()
+            ->where('petty_cash_topup_id', $dokumen->id)
+            ->whereIn('id', $id)
+            ->get();
+
+        $jalur = $baris->pluck('filepath')->filter()->values()->all();
+
+        PettyCashTopupAttachment::query()
+            ->where('petty_cash_topup_id', $dokumen->id)
+            ->whereIn('id', $baris->pluck('id')->all())
+            ->delete();
+
+        return $jalur;
+    }
+
+    /**
+     * Membuang berkas dari disk, tanpa menggagalkan apa pun bila gagal.
+     *
+     * Dipanggil SESUDAH commit. Berkas yang tertinggal di disk adalah
+     * kerugian yang bisa dibereskan belakangan; galat yang dilemparkan di
+     * sini akan membuat tindakan yang sudah sah terbaca sebagai gagal.
+     *
+     * @param  array<int, string>  $jalur
+     */
+    private function buangBerkas(array $jalur): void
+    {
+        foreach ($jalur as $satu) {
+            try {
+                Storage::disk('public')->delete($satu);
+            } catch (\Throwable $e) {
+                Log::warning('[Top Up Petty Cash] Berkas lampiran gagal dibuang dari disk', [
+                    'filepath' => $satu,
+                    'message' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Jurnal Umum YANG MASIH HIDUP atas dokumen ini, bila ada.
+     *
+     * Syaratnya ada di relasi PettyCashTopup::jurnalUmumHidup() -- satu
+     * tempat, dibaca daftar maupun detail. Di sini hanya dipilih yang
+     * terbaru.
+     *
+     * Relasi yang SUDAH dimuat dipakai apa adanya, jadi daftar berisi 100
+     * baris tidak menembakkan 100 kueri. Yang belum dimuat mengambilnya
+     * sendiri -- supaya pemanggil tunggal seperti cancel() tidak harus
+     * ingat memuatnya dulu.
+     */
+    /**
+     * Menyamakan daftar dokumen dasar yang TERSIMPAN dengan rentangnya.
+     *
+     * Dipanggil setiap kali dokumennya disimpan, selagi ia masih bisa
+     * diketik. Sejak itu petty cash di dalamnya terkunci: top up lain tidak
+     * akan menawarkannya lagi.
+     *
+     * Yang keluar dari rentang DIHAPUS, bukan diberi nisan. Nisan dipakai
+     * untuk dokumen yang pernah benar-benar ditanggung lalu dilepas karena
+     * top up-nya berakhir; petty cash yang keluar karena rentangnya
+     * dipersempit tidak pernah sampai ke situ, dan menyisakan barisnya
+     * membuat modal detail menyebut dokumen yang sudah tidak ia tanggung.
+     */
+    private function sinkronItem(PettyCashTopup $dokumen): void
+    {
+        $target = ($dokumen->basis_from && $dokumen->basis_to)
+            ? $this->dokumenDasar(
+                (int) $dokumen->branch,
+                Carbon::parse($dokumen->basis_from)->startOfDay(),
+                Carbon::parse($dokumen->basis_to)->endOfDay(),
+
+                /* Dirinya sendiri tidak menghalangi dirinya sendiri. */
+                $dokumen->id,
+            )
+            : collect();
+
+        $idTarget = $target->pluck('id')->map(fn ($id): int => (int) $id)->all();
+
+        PettyCashTopupItem::query()
+            ->where('petty_cash_topup_id', $dokumen->id)
+            ->when($idTarget !== [], fn ($q) => $q->whereNotIn('petty_cash_id', $idTarget))
+            ->delete();
+
+        $sudahAda = PettyCashTopupItem::query()
+            ->where('petty_cash_topup_id', $dokumen->id)
+            ->pluck('petty_cash_id')
+            ->map(fn ($id): int => (int) $id)
+            ->all();
+
+        foreach ($target as $baris) {
+            $pettyCashId = (int) $baris['id'];
+
+            if (in_array($pettyCashId, $sudahAda, true)) {
+                continue;
+            }
+
+            PettyCashTopupItem::create([
+                'petty_cash_topup_id' => $dokumen->id,
+                'petty_cash_id' => $pettyCashId,
+                'amount' => (float) ($baris['total_amount'] ?? 0),
+                'received_at' => $baris['received_at'] ?? null,
+            ]);
+        }
+    }
+
+    /**
+     * Melepaskan dokumen petty cash yang dipegang sebuah top up.
+     *
+     * Dipanggil ketika top up-nya berakhir tanpa hasil: ditolak, dibatalkan,
+     * atau dihapus. Barisnya tidak dibuang -- detail dokumen yang sudah mati
+     * tetap harus bisa menyebut apa saja yang pernah ia tanggung.
+     *
+     * Aman dipanggil dua kali: yang sudah bernisan tidak ikut tersentuh.
+     */
+    private function lepaskanItem(PettyCashTopup $dokumen): int
+    {
+        return PettyCashTopupItem::query()
+            ->where('petty_cash_topup_id', $dokumen->id)
+            ->whereNull('released_at')
+            ->update(['released_at' => now()]);
+    }
+
+    private function jurnalUmumHidup(PettyCashTopup $dokumen): ?JournalVoucher
+    {
+        if (!$dokumen->relationLoaded('jurnalUmumHidup')) {
+            $dokumen->load('jurnalUmumHidup');
+        }
+
+        return $dokumen->jurnalUmumHidup->first();
     }
 
     private function gagal(string $aksi, \Throwable $e): JsonResponse

@@ -274,6 +274,18 @@ class ApprovalFlowController extends Controller
                     'document_type' => $flow->document_type,
                     'document_type_label' => $this->getDocumentTypeLabel($flow->document_type),
 
+                    /*
+                    | Kode DAN labelnya sama-sama dikirim: layar memakai kode
+                    | untuk mengisi ulang dropdown, dan labelnya untuk kolom
+                    | "Berlaku untuk sumber" di tabel. NULL pada keduanya
+                    | berarti alur ini berlaku untuk semua jenis sumber.
+                    */
+                    'source_document_type' => $flow->source_document_type,
+                    'source_document_type_label' => $this->documentTypes->sourceTypeLabel(
+                        $flow->document_type,
+                        $flow->source_document_type,
+                    ),
+
                     'name' => $flow->name,
                     'approval_name' => $flow->name,
 
@@ -390,6 +402,16 @@ class ApprovalFlowController extends Controller
         try {
             $request->validate([
                 'document_type' => ['required', 'string', 'max:50'],
+
+                /*
+                | Kosong berarti "berlaku untuk semua jenis sumber", dan itu
+                | nilai sah -- keadaan seluruh alur yang ada sekarang.
+                | Kodenya diperiksa terhadap config modulnya di bawah, bukan
+                | lewat aturan in: di sini, supaya daftarnya tetap satu
+                | sumber kebenaran.
+                */
+                'source_document_type' => ['nullable', 'string', 'max:50'],
+
                 'module_name' => ['nullable', 'string', 'max:100'],
                 'permission_module_id' => [
                     'nullable',
@@ -452,7 +474,7 @@ class ApprovalFlowController extends Controller
                 'steps.*.approvers.*.approver_type' => [
                     'required',
                     'string',
-                    'in:ROLE,USER,DEPARTMENT',
+                    'in:ROLE,USER,DEPARTMENT,REQUESTER',
                 ],
 
                 /*
@@ -559,6 +581,44 @@ class ApprovalFlowController extends Controller
             $documentTypeUpper = strtoupper(
                 $documentType,
             );
+
+            /*
+            | Jenis dokumen sumber hanya disimpan bila modulnya memang memakai
+            | kriteria ini. Kalau sakelarnya mati, nilai apa pun yang dikirim
+            | layar dibuang menjadi NULL -- supaya alur tidak diam-diam
+            | terikat pada sumber tertentu lewat payload yang tertinggal.
+            */
+            $sourceDocumentType = $this->documentTypes->usesSourceType($documentType)
+                ? $this->documentTypes->normalizeSourceType(
+                    $documentType,
+                    $request->input('source_document_type'),
+                )
+                : null;
+
+            /*
+            | Step bertipe PEMOHON hanya sah pada jenis dokumen yang
+            | generatornya tahu cara mencairkannya.
+            |
+            | Ditolak DI SINI, bukan dibiarkan tersimpan. Alur PR atau Perdin
+            | yang memuat step semacam itu akan tersimpan tanpa keluhan, lalu
+            | menolak dokumen pertama yang diajukan di atasnya -- dan yang
+            | membaca penolakan itu bukan orang yang menyusun alurnya.
+            */
+            if (!$this->documentTypes->supportsRequesterApprover($documentType)) {
+                $adaPemohon = collect($request->input('steps', []))
+                    ->flatMap(fn ($step) => $step['approvers'] ?? [])
+                    ->contains(fn ($approver) => strtoupper(trim(
+                        (string) ($approver['approver_type'] ?? ''),
+                    )) === ApprovalFlowStep::APPROVER_TYPE_REQUESTER);
+
+                if ($adaPemohon) {
+                    throw ValidationException::withMessages([
+                        'steps' => [__('approval_flow_messages.requester_approver_unsupported', [
+                            'document_type' => $this->documentTypes->label($documentType),
+                        ])],
+                    ]);
+                }
+            }
 
             $permissionModule = $this->resolvePermissionModule(
                 request: $request,
@@ -706,6 +766,7 @@ class ApprovalFlowController extends Controller
         */
             $flow->update([
                 'document_type' => $documentType,
+                'source_document_type' => $sourceDocumentType,
 
                 'permission_module_id'
                 => $permissionModule->id,
@@ -888,6 +949,18 @@ class ApprovalFlowController extends Controller
                     'document_type' => $flow->document_type,
                     'document_type_label' => $this->getDocumentTypeLabel($flow->document_type),
 
+                    /*
+                    | Kode DAN labelnya sama-sama dikirim: layar memakai kode
+                    | untuk mengisi ulang dropdown, dan labelnya untuk kolom
+                    | "Berlaku untuk sumber" di tabel. NULL pada keduanya
+                    | berarti alur ini berlaku untuk semua jenis sumber.
+                    */
+                    'source_document_type' => $flow->source_document_type,
+                    'source_document_type_label' => $this->documentTypes->sourceTypeLabel(
+                        $flow->document_type,
+                        $flow->source_document_type,
+                    ),
+
                     'name' => $flow->name,
                     'approval_name' => $flow->name,
 
@@ -995,6 +1068,16 @@ class ApprovalFlowController extends Controller
         try {
             $request->validate([
                 'document_type' => ['required', 'string', 'max:50'],
+
+                /*
+                | Kosong berarti "berlaku untuk semua jenis sumber", dan itu
+                | nilai sah -- keadaan seluruh alur yang ada sekarang.
+                | Kodenya diperiksa terhadap config modulnya di bawah, bukan
+                | lewat aturan in: di sini, supaya daftarnya tetap satu
+                | sumber kebenaran.
+                */
+                'source_document_type' => ['nullable', 'string', 'max:50'],
+
                 'module_name' => ['nullable', 'string', 'max:100'],
                 'permission_module_id' => [
                     'nullable',
@@ -1053,7 +1136,7 @@ class ApprovalFlowController extends Controller
                 'steps.*.approval_mode' => ['nullable', 'string', 'in:ANY,ALL'],
 
                 'steps.*.approvers' => ['required', 'array', 'min:1'],
-                'steps.*.approvers.*.approver_type' => ['required', 'string', 'in:ROLE,USER,DEPARTMENT'],
+                'steps.*.approvers.*.approver_type' => ['required', 'string', 'in:ROLE,USER,DEPARTMENT,REQUESTER'],
 
                 /* Dua sifat step yang lahir dari ketentuan BOD; mati secara bawaan. */
                 'steps.*.allow_peer_approval' => ['sometimes', 'boolean'],
@@ -1099,6 +1182,44 @@ class ApprovalFlowController extends Controller
             $documentTypeUpper = strtoupper(
                 $documentType,
             );
+
+            /*
+            | Jenis dokumen sumber hanya disimpan bila modulnya memang memakai
+            | kriteria ini. Kalau sakelarnya mati, nilai apa pun yang dikirim
+            | layar dibuang menjadi NULL -- supaya alur tidak diam-diam
+            | terikat pada sumber tertentu lewat payload yang tertinggal.
+            */
+            $sourceDocumentType = $this->documentTypes->usesSourceType($documentType)
+                ? $this->documentTypes->normalizeSourceType(
+                    $documentType,
+                    $request->input('source_document_type'),
+                )
+                : null;
+
+            /*
+            | Step bertipe PEMOHON hanya sah pada jenis dokumen yang
+            | generatornya tahu cara mencairkannya.
+            |
+            | Ditolak DI SINI, bukan dibiarkan tersimpan. Alur PR atau Perdin
+            | yang memuat step semacam itu akan tersimpan tanpa keluhan, lalu
+            | menolak dokumen pertama yang diajukan di atasnya -- dan yang
+            | membaca penolakan itu bukan orang yang menyusun alurnya.
+            */
+            if (!$this->documentTypes->supportsRequesterApprover($documentType)) {
+                $adaPemohon = collect($request->input('steps', []))
+                    ->flatMap(fn ($step) => $step['approvers'] ?? [])
+                    ->contains(fn ($approver) => strtoupper(trim(
+                        (string) ($approver['approver_type'] ?? ''),
+                    )) === ApprovalFlowStep::APPROVER_TYPE_REQUESTER);
+
+                if ($adaPemohon) {
+                    throw ValidationException::withMessages([
+                        'steps' => [__('approval_flow_messages.requester_approver_unsupported', [
+                            'document_type' => $this->documentTypes->label($documentType),
+                        ])],
+                    ]);
+                }
+            }
 
             $permissionModule = $this->resolvePermissionModule(
                 request: $request,
@@ -1234,6 +1355,7 @@ class ApprovalFlowController extends Controller
         */
             $flow = ApprovalFlow::create([
                 'document_type' => $documentType,
+                'source_document_type' => $sourceDocumentType,
                 'permission_module_id'
                 => $permissionModule->id,
                 'module_name' => $this->getLegacyModuleName(
@@ -1349,6 +1471,18 @@ class ApprovalFlowController extends Controller
 
                     'document_type' => $flow->document_type,
                     'document_type_label' => $this->getDocumentTypeLabel($flow->document_type),
+
+                    /*
+                    | Kode DAN labelnya sama-sama dikirim: layar memakai kode
+                    | untuk mengisi ulang dropdown, dan labelnya untuk kolom
+                    | "Berlaku untuk sumber" di tabel. NULL pada keduanya
+                    | berarti alur ini berlaku untuk semua jenis sumber.
+                    */
+                    'source_document_type' => $flow->source_document_type,
+                    'source_document_type_label' => $this->documentTypes->sourceTypeLabel(
+                        $flow->document_type,
+                        $flow->source_document_type,
+                    ),
 
                     'name' => $flow->name,
                     'description' => $flow->description,
@@ -1565,6 +1699,18 @@ class ApprovalFlowController extends Controller
 
                     'document_type' => $flow->document_type,
                     'document_type_label' => $this->getDocumentTypeLabel($flow->document_type),
+
+                    /*
+                    | Kode DAN labelnya sama-sama dikirim: layar memakai kode
+                    | untuk mengisi ulang dropdown, dan labelnya untuk kolom
+                    | "Berlaku untuk sumber" di tabel. NULL pada keduanya
+                    | berarti alur ini berlaku untuk semua jenis sumber.
+                    */
+                    'source_document_type' => $flow->source_document_type,
+                    'source_document_type_label' => $this->documentTypes->sourceTypeLabel(
+                        $flow->document_type,
+                        $flow->source_document_type,
+                    ),
 
                     'name' => $flow->name,
                     'approval_name' => $flow->name,

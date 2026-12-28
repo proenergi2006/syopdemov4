@@ -75,6 +75,14 @@ interface ApprovalFlowItem {
   module_name?: string
   document_type?: string
   document_type_label?: string
+
+  /*
+  | Kosong/NULL berarti alur ini berlaku untuk semua jenis dokumen sumber --
+  | keadaan seluruh alur sebelum kriteria ini ada. Chip-nya hanya muncul saat
+  | alurnya memang dibatasi, supaya daftar lama tidak penuh chip "Semua".
+  */
+  source_document_type?: string | null
+  source_document_type_label?: string | null
   name?: string
   approval_name?: string
   min_amount?: number | null
@@ -789,6 +797,17 @@ const getDocumentTypeLabel = (item: ApprovalFlowItem): string => {
     return item.document_type_label
 
   return getApprovalFlowDocumentTypeLabel(item.document_type)
+}
+
+/*
+ * Label jenis dokumen sumber. Kosong berarti tidak perlu ditampilkan sama
+ * sekali -- lihat alasannya pada bentuk datanya di atas.
+ */
+const getSourceTypeLabel = (item: ApprovalFlowItem): string => {
+  if (item.source_document_type_label)
+    return item.source_document_type_label
+
+  return String(item.source_document_type || '').trim()
 }
 
 const getFlowName = (item: ApprovalFlowItem): string => {
@@ -1814,6 +1833,16 @@ onMounted(async () => {
                         size="small"
                       >
                         {{ getDocumentTypeLabel(flow) }}
+                      </VChip>
+
+                      <VChip
+                        v-if="getSourceTypeLabel(flow)"
+                        color="secondary"
+                        variant="tonal"
+                        size="small"
+                        prepend-icon="tabler-file-import"
+                      >
+                        {{ getSourceTypeLabel(flow) }}
                       </VChip>
 
                       <VChip

@@ -74,6 +74,20 @@ return [
         'failed' => 'FPU gagal dibatalkan.',
     ],
 
+    /*
+    | Penolakan di meja Finance, setelah approval tuntas.
+    |
+    | Pesannya dipisah dari 'reject' walau hasil akhirnya sama -- dokumennya
+    | sama-sama menjadi REJECTED -- karena sebab penolakannya berbeda, dan
+    | kalimat "tidak sedang dalam proses approval" justru benar di sini.
+    */
+    'finance_reject' => [
+        'forbidden' => 'Anda tidak memiliki akses untuk menolak FPU di tahap Finance.',
+        'wrong_status' => 'Hanya FPU yang sudah disetujui dan belum dicairkan yang dapat ditolak di tahap Finance.',
+        'success' => 'FPU berhasil ditolak.',
+        'failed' => 'Penolakan FPU tidak dapat diproses.',
+    ],
+
     'receive' => [
         'forbidden' => 'Anda tidak memiliki akses untuk menerima FPU.',
         'only_approved' => 'Hanya FPU berstatus approved yang dapat ditandai diterima.',

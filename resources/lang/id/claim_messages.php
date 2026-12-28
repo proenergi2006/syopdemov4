@@ -68,6 +68,20 @@ return [
     ],
 
     /*
+    | Penolakan di meja Finance, setelah approval tuntas.
+    |
+    | Pesannya dipisah dari 'reject' walau hasil akhirnya sama -- dokumennya
+    | sama-sama menjadi REJECTED -- karena sebab penolakannya berbeda, dan
+    | kalimat "tidak sedang dalam proses approval" justru benar di sini.
+    */
+    'finance_reject' => [
+        'forbidden' => 'Anda tidak memiliki akses untuk menolak Claim di tahap Finance.',
+        'wrong_status' => 'Hanya Claim yang sudah disetujui dan belum dibayarkan yang dapat ditolak di tahap Finance.',
+        'success' => 'Claim berhasil ditolak.',
+        'failed' => 'Penolakan Claim tidak dapat diproses.',
+    ],
+
+    /*
     | Penerimaan mendahului pembayaran: berkasnya diterima dulu, baru
     | uangnya dibayarkan.
     */

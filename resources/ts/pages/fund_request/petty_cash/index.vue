@@ -14,6 +14,7 @@ import {
 import { getApiErrorMessage, getApiSuccessMessage, tenggatHabis } from '@/utils/apiHelper'
 import { usePolling } from '@core/composable/usePolling'
 import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useDebouncedSearch } from '@core/composable/useDebouncedSearch'
 import { useRefreshStamp } from '@core/composable/useRefreshStamp'
 import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
@@ -105,6 +106,16 @@ interface PettyCashRow {
   prepared_by: string | null
   received_at: string | null
   can: Kemampuan
+
+  /*
+  | Kenapa tombol Terima Uang belum ada: vouchernya belum terbit.
+  |
+  | Hanya true bagi pemohon claim-nya atau perwakilannya, jadi layar tidak
+  | perlu memeriksa siapa yang sedang melihat -- server sudah menjawabnya.
+  | Dipakai menukar lencana "Uang siap diambil" dengan "Menunggu voucher",
+  | bukan untuk memutuskan tombolnya.
+  */
+  receive_waiting_voucher: boolean
 }
 
 interface EligibleClaim {
@@ -180,7 +191,7 @@ interface BarisApproval {
   notes: string | null
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const permissionStore = usePermissionStore()
 const navigationStore = useNavigationStore()
@@ -250,6 +261,23 @@ const filter = reactive({
   | yang kebetulan sedang terlihat.
   */
   onlyMyApproval: false,
+
+  /*
+  | "Hanya yang menunggu saya mengambil uangnya."
+  |
+  | Dipakai pemohon dan perwakilannya. Syaratnya dijawab server -- sama
+  | persis dengan can.receive -- supaya barisnya tidak pernah muncul tanpa
+  | tombolnya.
+  */
+  onlyMyReceipt: false,
+
+  /*
+  | "Belum dijadikan Other Payment."
+  |
+  | Dipakai PIC yang menerbitkan vouchernya: dari daftar petty cash, mana
+  | saja yang masih menunggu dibuatkan.
+  */
+  onlyWithoutOtherPayment: false,
 })
 
 /*
@@ -262,6 +290,8 @@ const filter = reactive({
 */
 const abilities = reactive({
   is_approver: false,
+  is_money_receiver: false,
+  can_create_other_payment: false,
 })
 
 /*
@@ -300,6 +330,8 @@ const punyaIzinBuat = computed(() => permissionStore.can('petty_cash.create'))
 const canCreate = computed(
   () => punyaIzinBuat.value && cabangBisaBuat.value.length > 0,
 )
+
+const canExport = computed(() => permissionStore.can('petty_cash.export'))
 
 /*
 | Panel saldo: izinnya tersendiri.
@@ -481,7 +513,11 @@ interface MetaDaftar {
   scope?: string
   create_branch_ids?: number[]
   ceiling_branches?: string[]
-  abilities?: { is_approver?: boolean }
+  abilities?: {
+    is_approver?: boolean
+    is_money_receiver?: boolean
+    can_create_other_payment?: boolean
+  }
 }
 
 /*
@@ -491,7 +527,7 @@ interface MetaDaftar {
 | bakunya menumpuk di dalam satu fungsi yang sudah mengurus permintaan,
 | penguraian halaman, penanganan galat, dan penyenyapan sekaligus.
 */
-const paramDaftar = (): Record<string, unknown> => ({
+const penyaringDaftar = (): Record<string, unknown> => ({
   search: filter.search || undefined,
   status: filter.status || undefined,
   branch: filter.branch || undefined,
@@ -499,9 +535,94 @@ const paramDaftar = (): Record<string, unknown> => ({
   date_from: filter.dateFrom || undefined,
   date_to: filter.dateTo || undefined,
   waiting_my_approval: filter.onlyMyApproval ? 1 : undefined,
+  waiting_my_receipt: filter.onlyMyReceipt ? 1 : undefined,
+  without_other_payment: filter.onlyWithoutOtherPayment ? 1 : undefined,
+})
+
+/*
+| Penyaring DITAMBAH halamannya. Dipisah dari penyaringDaftar() supaya
+| export memakai penyaring yang sama tanpa ikut membawa nomor halaman --
+| berkasnya memuat seluruh baris yang lolos, bukan satu halaman saja.
+*/
+const paramDaftar = (): Record<string, unknown> => ({
+  ...penyaringDaftar(),
   page: currentPage.value,
   per_page: rowPerPage.value,
 })
+
+/*
+|--------------------------------------------------------------------------
+| Export Excel
+|--------------------------------------------------------------------------
+| Penyaring yang dikirim SAMA PERSIS dengan yang sedang dipakai daftarnya --
+| penyaringDaftar() itu juga, bukan salinannya. Halamannya sengaja tidak
+| ikut: berkasnya memuat seluruh baris yang lolos penyaring, bukan satu
+| halaman saja.
+|--------------------------------------------------------------------------
+*/
+const sedangExport = ref(false)
+
+const exportExcel = async (): Promise<void> => {
+  if (sedangExport.value)
+    return
+
+  sedangExport.value = true
+
+  try {
+    showLoadingAlert(
+      t('pettyCash.list.export.loading'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.get('/fund-request/petty-cash/export-excel', {
+      params: {
+        lang: locale.value === 'en' ? 'en' : 'id',
+        ...penyaringDaftar(),
+      },
+      responseType: 'blob',
+    })
+
+    /*
+    | Nama berkas diambil dari header Content-Disposition supaya mengikuti
+    | penamaan server, termasuk cap waktunya.
+    */
+    const disposition = String(response.headers?.['content-disposition'] ?? '')
+    const cocok = disposition.match(/filename="?([^";]+)"?/i)
+
+    const namaBerkas = cocok?.[1]
+      ? decodeURIComponent(cocok[1].trim())
+      : 'Petty_Cash.xlsx'
+
+    const urlBlob = window.URL.createObjectURL(new Blob([response.data]))
+    const tautan = document.createElement('a')
+
+    tautan.href = urlBlob
+    tautan.setAttribute('download', namaBerkas)
+    document.body.appendChild(tautan)
+    tautan.click()
+    tautan.remove()
+
+    window.URL.revokeObjectURL(urlBlob)
+
+    closeAlert()
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: t('pettyCash.list.export.success'),
+    })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: t('pettyCash.list.export.failed'),
+    })
+  }
+  finally {
+    sedangExport.value = false
+  }
+}
 
 /* Sama alasannya dengan paramDaftar(): nilai bakunya yang menumpuk. */
 const bacaMeta = (meta?: MetaDaftar): void => {
@@ -509,10 +630,25 @@ const bacaMeta = (meta?: MetaDaftar): void => {
   cakupanLihat.value = String(meta?.scope ?? 'NONE')
   ceilingBranches.value = meta?.ceiling_branches ?? []
   abilities.is_approver = meta?.abilities?.is_approver === true
+  abilities.is_money_receiver = meta?.abilities?.is_money_receiver === true
+  abilities.can_create_other_payment = meta?.abilities?.can_create_other_payment === true
 }
+
+/*
+| Nomor urut permintaan daftar.
+|
+| Penyaring yang berubah berturut-turut -- terutama kolom cari yang menyaring
+| sambil diketik -- melahirkan beberapa permintaan sekaligus, dan yang
+| berangkat lebih dulu tidak selalu tiba lebih dulu. Tanpa nomor ini, jawaban
+| atas kata kunci lama bisa menimpa jawaban atas kata kunci yang baru, dan
+| tabelnya menampilkan hasil yang tidak cocok dengan isi kolom carinya.
+*/
+let nomorPermintaanDaftar = 0
 
 const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
   const diam = opsi.diam === true
+
+  const nomorPermintaan = ++nomorPermintaanDaftar
 
   if (!diam)
     loading.value = true
@@ -522,6 +658,10 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
       headers: { Accept: 'application/json' },
       params: paramDaftar(),
     })
+
+    /* Hanya jawaban permintaan TERAKHIR yang boleh dipakai. */
+    if (nomorPermintaan !== nomorPermintaanDaftar)
+      return
 
     const halaman = response.data?.data ?? {}
 
@@ -535,6 +675,9 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
     tandaiBerhasil()
   }
   catch (error: unknown) {
+    if (nomorPermintaan !== nomorPermintaanDaftar)
+      return
+
     if (tandaiGagal(diam)) {
       showErrorToast({
         title: t('common.alert.error'),
@@ -543,7 +686,7 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
     }
   }
   finally {
-    if (!diam)
+    if (nomorPermintaan === nomorPermintaanDaftar && !diam)
       loading.value = false
 
     /*
@@ -615,6 +758,21 @@ const terapkanFilter = async (): Promise<void> => {
   await fetchRows()
 }
 
+/*
+| Kolom cari menyaring sambil diketik, ditunda 400 md supaya tidak menembakkan
+| satu permintaan per ketukan huruf. Dulu ia hanya menyaring saat Enter
+| ditekan, sementara kelima kolom penyaring di sebelahnya menyaring seketika --
+| jadi yang mengetik kata kunci lalu melihat tabelnya tidak berubah wajar
+| menyimpulkan penyaringnya rusak.
+|
+| terapkanSegera dipasang di Enter dan tombol silang: keduanya pernyataan
+| tegas, jadi penundaannya dibatalkan dan permintaannya berangkat sekarang.
+*/
+const { terapkanSegera: cariSekarang } = useDebouncedSearch(
+  () => filter.search,
+  terapkanFilter,
+)
+
 const resetFilters = async (): Promise<void> => {
   filter.search = ''
   filter.status = null
@@ -623,6 +781,8 @@ const resetFilters = async (): Promise<void> => {
   filter.dateFrom = ''
   filter.dateTo = ''
   filter.onlyMyApproval = false
+  filter.onlyMyReceipt = false
+  filter.onlyWithoutOtherPayment = false
 
   await terapkanFilter()
 }
@@ -1322,10 +1482,28 @@ const bolehCetak = (row: PettyCashRow): boolean =>
 const cetakDialog = ref(false)
 const cetakTarget = ref<PettyCashRow | null>(null)
 const cetakDenganLampiran = ref(false)
+const cetakDenganClaim = ref(false)
+
+/*
+| Muatan permintaan URL cetak.
+|
+| Hanya yang dicentang yang dikirim. Mengirim 0 pun sebetulnya aman --
+| server membacanya lewat boolean() -- tetapi URL bertanda tangan yang
+| membawa parameter bernilai nol tetap menandatanganinya, dan tautan yang
+| menyebut pilihan yang tidak dipilih menyulitkan pembacaan log.
+|
+| Berdiri di luar jalankanCetak() supaya fungsi itu tetap satu alur: buka
+| tab, minta tautan, pindahkan tabnya.
+*/
+const muatanCetak = (denganLampiran: boolean, denganClaim: boolean): Record<string, number> => ({
+  ...(denganLampiran ? { with_attachments: 1 } : {}),
+  ...(denganClaim ? { with_claims: 1 } : {}),
+})
 
 const jalankanCetak = async (
   row: PettyCashRow,
   denganLampiran: boolean,
+  denganClaim: boolean,
 ): Promise<void> => {
   if (!row.public_id || cetakLoadingId.value)
     return
@@ -1354,7 +1532,7 @@ const jalankanCetak = async (
 
     const response = await axios.post(
       `${ENDPOINT}/${encodeURIComponent(row.public_id)}/print-url`,
-      denganLampiran ? { with_attachments: 1 } : {},
+      muatanCetak(denganLampiran, denganClaim),
       { headers: { Accept: 'application/json' } },
     )
 
@@ -1391,19 +1569,26 @@ const cetak = async (row: PettyCashRow): Promise<void> => {
   /*
   | Ditanyakan hanya bila ada yang bisa dipilih.
   |
-  | Dokumen yang claim-claimnya tidak berlampiran tidak punya apa pun untuk
-  | digabung, dan pertanyaan yang jawabannya cuma satu bukan pilihan -- ia
+  | Dahulu syaratnya lampiran saja, dan dokumen tanpa lampiran langsung
+  | tercetak: pertanyaan yang jawabannya cuma satu bukan pilihan -- ia
   | hambatan, pada aksi yang paling sering diulang orang.
+  |
+  | Sejak dokumen claim-nya sendiri bisa ikut digabung, petty cash yang
+  | merangkum claim SELALU punya sesuatu untuk ditanyakan, berlampiran atau
+  | tidak. Syaratnya tetap ditulis lengkap, bukan dibuat selalu benar:
+  | dokumen yang kehilangan seluruh claim-nya memang tidak punya pilihan apa
+  | pun, dan langsung mencetaknya lebih baik daripada dialog kosong.
   */
-  if ((row.claim_attachment_count ?? 0) > 0) {
+  if ((row.claim_count ?? 0) > 0 || (row.claim_attachment_count ?? 0) > 0) {
     cetakTarget.value = row
     cetakDenganLampiran.value = false
+    cetakDenganClaim.value = false
     cetakDialog.value = true
 
     return
   }
 
-  await jalankanCetak(row, false)
+  await jalankanCetak(row, false, false)
 }
 
 const konfirmasiCetak = async (): Promise<void> => {
@@ -1414,7 +1599,7 @@ const konfirmasiCetak = async (): Promise<void> => {
 
   cetakDialog.value = false
 
-  await jalankanCetak(row, cetakDenganLampiran.value)
+  await jalankanCetak(row, cetakDenganLampiran.value, cetakDenganClaim.value)
 }
 
 /*
@@ -1496,7 +1681,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <VCard v-if="!canView">
+    <VCard v-if="permissionStore.isLoaded && !canView">
       <VCardText class="text-center py-12">
         <VIcon
           icon="tabler-lock"
@@ -1576,8 +1761,8 @@ onMounted(async () => {
                 hide-details
                 prepend-inner-icon="tabler-search"
                 :label="t('pettyCash.list.search')"
-                @keyup.enter="terapkanFilter"
-                @click:clear="terapkanFilter"
+                @keyup.enter="cariSekarang"
+                @click:clear="cariSekarang"
               />
             </VCol>
 
@@ -1701,6 +1886,83 @@ onMounted(async () => {
                 />
               </div>
             </VCol>
+
+            <!--
+              Hanya bagi yang pernah berdiri sebagai pemilik uang di modul
+              ini. Jawabannya dari dokumen yang sudah ada, bukan dari izin --
+              mengambil uang petty cash memang tidak punya izin tersendiri.
+            -->
+            <VCol
+              v-if="abilities.is_money_receiver"
+              cols="12"
+              md="4"
+            >
+              <div class="pc-approval-filter">
+                <div class="d-flex align-center gap-3 min-w-0">
+                  <VAvatar
+                    size="34"
+                    :color="filter.onlyMyReceipt ? 'primary' : 'secondary'"
+                    variant="tonal"
+                  >
+                    <VIcon
+                      icon="tabler-cash-banknote"
+                      size="19"
+                    />
+                  </VAvatar>
+
+                  <div class="text-caption text-medium-emphasis">
+                    {{ t('pettyCash.list.onlyMyReceipt') }}
+                  </div>
+                </div>
+
+                <VSwitch
+                  v-model="filter.onlyMyReceipt"
+                  color="primary"
+                  inset
+                  hide-details
+                  @update:model-value="terapkanFilter"
+                />
+              </div>
+            </VCol>
+
+            <!--
+              Hanya bagi yang boleh menerbitkan vouchernya. Gerbangnya izin,
+              bukan jejak dokumen: pada hari pertama PIC belum pernah membuat
+              satu pun, dan gerbang berbasis jejak akan menyembunyikan
+              saringan justru dari orang yang paling membutuhkannya.
+            -->
+            <VCol
+              v-if="abilities.can_create_other_payment"
+              cols="12"
+              md="4"
+            >
+              <div class="pc-approval-filter">
+                <div class="d-flex align-center gap-3 min-w-0">
+                  <VAvatar
+                    size="34"
+                    :color="filter.onlyWithoutOtherPayment ? 'info' : 'secondary'"
+                    variant="tonal"
+                  >
+                    <VIcon
+                      icon="tabler-file-invoice"
+                      size="19"
+                    />
+                  </VAvatar>
+
+                  <div class="text-caption text-medium-emphasis">
+                    {{ t('pettyCash.list.onlyWithoutOtherPayment') }}
+                  </div>
+                </div>
+
+                <VSwitch
+                  v-model="filter.onlyWithoutOtherPayment"
+                  color="info"
+                  inset
+                  hide-details
+                  @update:model-value="terapkanFilter"
+                />
+              </div>
+            </VCol>
           </VRow>
         </VCardText>
       </VCard>
@@ -1755,6 +2017,23 @@ onMounted(async () => {
             @click="bukaBuat"
           >
             {{ t('pettyCash.list.addButton') }}
+          </VBtn>
+
+          <!--
+            Tombol mengikuti izin export tersendiri. Isi berkasnya selalu sama
+            dengan daftar yang sedang tampil, termasuk penyaringnya.
+          -->
+          <VBtn
+            v-if="canExport"
+            color="success"
+            variant="tonal"
+            prepend-icon="tabler-file-spreadsheet"
+            class="text-none"
+            :loading="sedangExport"
+            :disabled="sedangExport"
+            @click="exportExcel"
+          >
+            {{ t('pettyCash.list.export.button') }}
           </VBtn>
 
           <VSpacer />
@@ -1901,6 +2180,31 @@ onMounted(async () => {
                         />
 
                         {{ t('pettyCash.list.menu.readyToReceiveBadge') }}
+                      </VChip>
+
+                      <!--
+                        Uangnya belum bisa diambil: PIC belum menerbitkan
+                        Other Payment atas dokumen ini.
+
+                        Berdiri di tempat lencana "Uang siap diambil", dan
+                        keduanya tidak pernah tampil bersamaan -- server
+                        menjamin itu, sebab syaratnya saling meniadakan.
+                        Tanpa lencana ini pemohon hanya melihat dokumennya
+                        disetujui lalu tidak menemukan tombol apa pun.
+                      -->
+                      <VChip
+                        v-if="row.receive_waiting_voucher"
+                        size="x-small"
+                        color="secondary"
+                        variant="tonal"
+                      >
+                        <VIcon
+                          icon="tabler-clock"
+                          size="14"
+                          start
+                        />
+
+                        {{ t('pettyCash.list.menu.waitingVoucherBadge') }}
                       </VChip>
                     </button>
                   </template>
@@ -2068,11 +2372,11 @@ onMounted(async () => {
                         <VIcon
                           icon="tabler-ban"
                           :size="20"
-                          class="me-3 text-warning"
+                          class="me-3 text-error"
                         />
                       </template>
 
-                      <VListItemTitle class="text-warning">
+                      <VListItemTitle class="text-error">
                         {{ t('pettyCash.action.cancel') }}
                       </VListItemTitle>
                     </VListItem>
@@ -2865,6 +3169,28 @@ onMounted(async () => {
             </template>
           </VCardText>
 
+          <!--
+            Kenapa tombol Terima Uang tidak ada di bawah.
+
+            Berdiri tepat di atas kaki keputusan, bukan di kepala dialog:
+            yang membacanya sedang mencari tombolnya, dan jawabannya harus
+            ada di tempat tombol itu seharusnya berada.
+
+            Hanya muncul bagi orang yang memang akan memegang uangnya --
+            server yang memutuskannya lewat receive_waiting_voucher, jadi
+            yang lain tidak melihat keterangan atas tombol yang memang bukan
+            miliknya.
+          -->
+          <VAlert
+            v-if="detail?.receive_waiting_voucher"
+            type="info"
+            variant="tonal"
+            density="compact"
+            class="pc-detail__notice mx-6 mb-4"
+          >
+            {{ t('pettyCash.detail.waitingVoucherNotice') }}
+          </VAlert>
+
           <VDivider />
 
           <!--
@@ -2985,17 +3311,46 @@ onMounted(async () => {
       max-width="480"
     >
       <div class="text-body-2 mb-3">
-        {{ t('pettyCash.list.print.attachmentCount', {
-          count: cetakTarget?.claim_attachment_count ?? 0,
+        {{ t('pettyCash.list.print.claimCount', {
+          count: cetakTarget?.claim_count ?? 0,
         }) }}
+
+        <template v-if="(cetakTarget?.claim_attachment_count ?? 0) > 0">
+          {{ t('pettyCash.list.print.attachmentCount', {
+            count: cetakTarget?.claim_attachment_count ?? 0,
+          }) }}
+        </template>
       </div>
 
+      <!--
+        Dokumen claim-nya didahulukan: itu yang paling sering diminta orang
+        yang memeriksa, dan buktinya menempel padanya.
+      -->
       <VCheckbox
+        v-model="cetakDenganClaim"
+        :label="t('pettyCash.list.print.claimInclude')"
+        density="comfortable"
+        hide-details
+      />
+
+      <VCheckbox
+        v-if="(cetakTarget?.claim_attachment_count ?? 0) > 0"
         v-model="cetakDenganLampiran"
         :label="t('pettyCash.list.print.attachmentInclude')"
         density="comfortable"
         hide-details
+        class="mt-1"
       />
+
+      <VAlert
+        v-if="cetakDenganClaim"
+        type="info"
+        variant="tonal"
+        density="compact"
+        class="mt-3"
+      >
+        {{ t('pettyCash.list.print.claimNotice') }}
+      </VAlert>
 
       <VAlert
         v-if="cetakDenganLampiran"
@@ -3004,7 +3359,9 @@ onMounted(async () => {
         density="compact"
         class="mt-3"
       >
-        {{ t('pettyCash.list.print.attachmentPdfNotice') }}
+        {{ cetakDenganClaim
+          ? t('pettyCash.list.print.bothNotice')
+          : t('pettyCash.list.print.attachmentPdfNotice') }}
       </VAlert>
 
       <template #actions>
@@ -3164,6 +3521,22 @@ onMounted(async () => {
 */
 .pc-detail__body {
   padding-block: 1.25rem 1.5rem;
+}
+
+/*
+| Keterangan di atas kaki keputusan tidak boleh ikut menyusut.
+|
+| VDialog "scrollable" menjadikan kartunya kolom flex ber-max-height, dan
+| setiap anaknya boleh menyusut (flex-shrink bawaannya 1). Ketika isinya
+| lebih tinggi daripada layar, peramban membagi penyusutannya ke SEMUA anak
+| -- jadi keterangannya ikut dipepat sampai setengah baris dan terpotong,
+| bukan hanya badan dialog yang memang punya penggulung sendiri.
+|
+| Dengan flex: 0 0 auto, yang menyusut tinggal badannya, dan keterangan ini
+| selalu terbaca utuh tepat di atas tombol yang sedang dicari pembacanya.
+*/
+.pc-detail__notice {
+  flex: 0 0 auto;
 }
 
 .pc-detail__grid {

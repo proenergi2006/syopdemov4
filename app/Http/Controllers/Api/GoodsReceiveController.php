@@ -7,6 +7,7 @@ use App\Models\GoodsReceive;
 use App\Models\GoodsReceiveAttachment;
 use App\Models\GoodsReceiveItem;
 use App\Models\GoodsReturn;
+use App\Support\DocumentChainGuard;
 use App\Models\GoodsReturnItem;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
@@ -138,6 +139,26 @@ class GoodsReceiveController extends Controller
                 |--------------------------------------------------------------------------
                 */
                     'goodsReturns as goods_return_count',
+
+                    /*
+                |--------------------------------------------------------------------------
+                | Bahan bendera can_cancel
+                |--------------------------------------------------------------------------
+                | Retur yang MASIH BERDIRI di atas penerimaan ini. Dihitung
+                | tersendiri, bukan dijumlahkan dari draft_count + posted_count
+                | yang sudah ada di bawah: penjumlahan itu mengeja ulang daftar
+                | status goods_returns di tempat ketiga, dan status keempat
+                | kelak tidak akan ikut terhitung tanpa ada yang menyadarinya.
+                |
+                | Syaratnya SAMA PERSIS dengan penahan di
+                | GoodsReceivePostingService::cancel().
+                |--------------------------------------------------------------------------
+                */
+                    'goodsReturns as goods_return_active_count'
+                    => fn ($returnQuery) => DocumentChainGuard::scopeLive(
+                        $returnQuery,
+                        'goods_returns.status',
+                    ),
 
                     /*
                 |--------------------------------------------------------------------------
@@ -521,6 +542,21 @@ class GoodsReceiveController extends Controller
                             ?? '-',
 
                         'status' => $gr->status,
+
+                        /*
+                    |--------------------------------------------------------------------------
+                    | Tombol Batalkan
+                    |--------------------------------------------------------------------------
+                    | Sebelum 22 Desember 2026 syaratnya hanya ada di layar
+                    | (status POSTED + izin), dan server tidak mengirim apa pun
+                    | soal ini. Penahan rantai yang baru tidak akan terlihat di
+                    | sana -- tombolnya tetap muncul lalu menolak saat ditekan.
+                    |--------------------------------------------------------------------------
+                    */
+                        'can_cancel'
+                        => strtoupper(trim((string) $gr->status)) === 'POSTED'
+                            && $user->hasPermission('goods_receive.cancel')
+                            && (int) ($gr->goods_return_active_count ?? 0) === 0,
 
                         /*
                     |--------------------------------------------------------------------------

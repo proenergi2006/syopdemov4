@@ -473,7 +473,7 @@ onMounted(() => {
 
 <template>
   <div>
-    <VCard v-if="!canView">
+    <VCard v-if="permissionStore.isLoaded && !canView">
       <VCardText class="text-center py-12">
         <VIcon
           icon="tabler-lock"

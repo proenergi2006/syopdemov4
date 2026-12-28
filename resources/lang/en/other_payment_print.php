@@ -27,8 +27,6 @@ return [
     'status' => 'Status',
     'requester' => 'Submitted By',
 
-    'paid_from' => 'Paid From',
-    'payee' => 'Payee',
     'check_number' => 'Cheque/Giro No.',
 
     'documents' => 'Documents Disbursed',

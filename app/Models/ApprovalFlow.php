@@ -15,6 +15,13 @@ class ApprovalFlow extends Model
 
     protected $fillable = [
         'document_type',
+
+        /*
+        | Jenis dokumen SUMBER yang alur ini berlaku untuknya. NULL = semua.
+        | Hanya dipakai modul yang merangkum dokumen lain (Other Payment,
+        | Jurnal Umum), dan hanya saat sakelar modulnya menyala.
+        */
+        'source_document_type',
         'module_name',
         'area_type',
         'cabang',
@@ -82,6 +89,16 @@ class ApprovalFlow extends Model
     | berbeda.
     */
     public const DOCUMENT_TYPE_OTHER_PAYMENT = 'OTHER_PAYMENT';
+
+    /*
+    | Jurnal Umum (General Ledger).
+    |
+    | Yang diputuskan di sini bukan lagi layak tidaknya pengeluarannya --
+    | itu sudah selesai pada dokumen sumbernya -- melainkan boleh tidaknya
+    | jurnal ini membukukan dokumen itu. Persetujuan terakhirnya yang
+    | mengisi saldo plafon kas kecil.
+    */
+    public const DOCUMENT_TYPE_JOURNAL_VOUCHER = 'JOURNAL_VOUCHER';
 
     public const AREA_HO = 'HO';
     public const AREA_CABANG = 'CABANG';

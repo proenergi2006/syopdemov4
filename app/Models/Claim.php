@@ -162,6 +162,36 @@ class Claim extends Model
         return $this->hasMany(ClaimItem::class, 'claim_id');
     }
 
+    /*
+    |--------------------------------------------------------------------------
+    | Petty Cash yang memegang claim ini
+    |--------------------------------------------------------------------------
+    | Dipakai DocumentChainGuard untuk menentukan boleh tidaknya claim ini
+    | dibatalkan. Statusnya SENGAJA tidak disaring di sini -- aturan status
+    | mana yang sudah mati tinggal di DocumentChainGuard, satu rumah untuk
+    | semua modul.
+    |
+    | Yang disaring hanya nisannya: petty_cash_claims.released_at terisi saat
+    | petty cash-nya dihapus, ditolak, atau dibatalkan, dan sejak saat itu
+    | claim ini memang bebas diangkat dokumen berikutnya.
+    |
+    | hasManyThrough, bukan belongsToMany, karena yang dibutuhkan pemanggilnya
+    | adalah kueri atas PettyCash-nya -- nomor dan statusnya ikut disebut di
+    | pesan penolakan, dan keduanya ada di sana, bukan di tabel penghubungnya.
+    |--------------------------------------------------------------------------
+    */
+    public function pettyCashHolders()
+    {
+        return $this->hasManyThrough(
+            PettyCash::class,
+            PettyCashClaim::class,
+            'claim_id',
+            'id',
+            'id',
+            'petty_cash_id',
+        )->whereNull('petty_cash_claims.released_at');
+    }
+
     public function attachments()
     {
         return $this->hasMany(ClaimAttachment::class, 'claim_id');

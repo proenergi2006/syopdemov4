@@ -220,6 +220,27 @@ class JournalVoucherSourceRegistry
             'requester' => $this->namaPemohon($dokumen),
 
             'approved_at' => optional($dokumen->final_approved_at ?? null)->toDateTimeString(),
+
+            /*
+            | Bukti yang menempel pada dokumennya.
+            |
+            | Ikut di sini supaya yang menjurnal bisa MELIHAT buktinya
+            | sebelum menentukan akun, bukan hanya membaca angkanya. Berkas
+            | yang sama inilah yang kemudian ikut terkirim ke Accurate --
+            | lihat JournalVoucherAttachmentUploadService.
+            |
+            | Hanya keterangan dan tautannya; berkasnya sendiri tetap
+            | diunggah dan dihapus di halaman dokumen sumbernya.
+            */
+            'attachments' => $this->lampiran($kode, $dokumen)
+                ->map(fn ($berkas): array => [
+                    'id' => (int) $berkas->id,
+                    'name' => (string) ($berkas->original_filename ?: $berkas->filename),
+                    'size' => $berkas->file_size !== null ? (int) $berkas->file_size : null,
+                    'url' => $berkas->url ?? null,
+                ])
+                ->values()
+                ->all(),
         ];
     }
 
@@ -244,6 +265,21 @@ class JournalVoucherSourceRegistry
             'source_amount' => (float) ($dokumen->{$jenis['amount_column']} ?? 0),
 
             'branch' => $dokumen->{$jenis['branch_column']} ?? null,
+
+            /*
+            | Nama cabang untuk Accurate (branchName), diturunkan dari cabang
+            | dokumennya -- tidak ditanyakan di layar.
+            |
+            | Nama POLOS, tanpa awalan inisial. "HO - Kantor Pusat" adalah
+            | cara KITA menampilkan cabang supaya dua cabang bernama mirip
+            | bisa dibedakan; yang dikenal Accurate hanyalah namanya.
+            |
+            | Disimpan sebagai salinan, bukan dibaca ulang lewat relasi saat
+            | dibutuhkan: cabang bisa diganti namanya di master, dan voucher
+            | yang sudah berangkat ke Accurate harus tetap menyebut nama yang
+            | benar-benar dikirim waktu itu.
+            */
+            'branch_name' => $this->namaCabangPolos($dokumen),
 
             /*
             | Department diturunkan dari dokumennya, bukan ditanyakan.
@@ -287,6 +323,32 @@ class JournalVoucherSourceRegistry
         if ($ada !== []) {
             $dokumen->loadMissing($ada);
         }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Nama cabang sebagaimana dikenal ACCURATE
+    |--------------------------------------------------------------------------
+    | Nama polos, tanpa awalan inisial: "HO - Kantor Pusat" adalah cara kita
+    | menampilkan cabang supaya dua nama yang mirip bisa dibedakan, bukan nama
+    | yang dikenal di sana.
+    |
+    | Lalu satu pemetaan yang tidak boleh dilewatkan: "Kantor Pusat" di sini
+    | bernama "Head Office" di Accurate. Pemetaan yang sama sudah dipakai
+    | Other Payment, Goods Receipt, dan Purchase Order -- dikerjakan di sini
+    | juga supaya keempatnya tidak perlahan menyimpang, dan supaya yang
+    | TERSIMPAN memang persis yang dikirim ke sana.
+    |--------------------------------------------------------------------------
+    */
+    private function namaCabangPolos(Model $dokumen): ?string
+    {
+        $nama = trim((string) ($dokumen->branchData->nama_cabang ?? ''));
+
+        if ($nama === '') {
+            return null;
+        }
+
+        return $nama === 'Kantor Pusat' ? 'Head Office' : $nama;
     }
 
     private function namaCabang(Model $dokumen): ?string
@@ -350,5 +412,186 @@ class JournalVoucherSourceRegistry
         $kelas = $jenis['model'];
 
         return Schema::hasColumn((new $kelas)->getTable(), $kolom);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Bukti yang menempel pada dokumen sumber
+    |--------------------------------------------------------------------------
+    | Dipakai JournalVoucherAttachmentUploadService untuk menentukan berkas
+    | apa saja yang harus ada di Accurate. SATU TEMPAT yang memutuskannya --
+    | kalau jenis dokumen kedua kelak punya cara mengumpulkan buktinya
+    | sendiri, yang diubah hanya di sini.
+    |
+    | Berbeda dari Other Payment, tidak ada penyaringan per baris rincian
+    | maupun per attachment_type: lampiran Top Up menempel pada dokumennya
+    | sendiri, bukan pada barisnya, dan tidak punya jenis kedua seperti bukti
+    | serah terima tunai di Petty Cash.
+    |
+    | @return \Illuminate\Support\Collection
+    |--------------------------------------------------------------------------
+    */
+    /**
+     * Jumlah lampiran beberapa dokumen sekaligus, berkunci id dokumennya.
+     *
+     * SATU query untuk seluruh halaman daftar, bukan satu per baris. Dipakai
+     * layar hanya untuk memutuskan perlu tidaknya menawarkan pilihan
+     * "gabungkan lampiran" saat mencetak -- pertanyaan yang jawabannya cuma
+     * satu bukan pilihan, melainkan hambatan.
+     *
+     * @param  array<int, int>  $ids
+     * @return array<int, int>
+     */
+    public function jumlahLampiran(string $kode, array $ids): array
+    {
+        if (! $this->has($kode) || $ids === []) {
+            return [];
+        }
+
+        $kelas = $this->get($kode)['model'];
+        $contoh = new $kelas();
+
+        if (! method_exists($contoh, 'attachments')) {
+            return [];
+        }
+
+        return $kelas::query()
+            ->whereKey($ids)
+            ->withCount('attachments')
+            ->pluck('attachments_count', $contoh->getKeyName())
+            ->map(fn ($n): int => (int) $n)
+            ->all();
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Dokumen yang DITANGGUNG dokumen sumber, untuk export
+    |--------------------------------------------------------------------------
+    | Satu Jurnal Umum tidak punya rincian sendiri. Yang menerangkan nominalnya
+    | berada satu tingkat lebih dalam: dokumen sumbernya menanggung beberapa
+    | dokumen lain, dan nomor-nomor itulah yang dicari orang di laporan.
+    |
+    | Bentuknya dinormalkan di sini -- nomor, tanggal, nominal -- supaya kelas
+    | export tidak perlu tahu nama relasi maupun nama kolom jenis dokumen mana
+    | pun. Yang menentukan semua itu config/journal_voucher.php kunci 'lines'.
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * Nama relasi yang perlu ikut di-eager-load agar barisDokumen() tidak
+     * menagih satu kueri per voucher.
+     *
+     * Dikembalikan sebagai jalur bertitik siap pakai untuk with(), misalnya
+     * "items.pettyCash". Jenis yang tidak menanggung dokumen lain menjawab
+     * array kosong, jadi pemanggilnya tidak perlu memeriksa apa pun.
+     *
+     * @return array<int, string>
+     */
+    public function relasiBarisExport(string $kode): array
+    {
+        $penjelas = $this->penjelasBaris($kode);
+
+        if ($penjelas === null) {
+            return [];
+        }
+
+        $jalur = $penjelas['relation'];
+
+        if (! empty($penjelas['document'])) {
+            $jalur .= '.' . $penjelas['document'];
+        }
+
+        return [$jalur];
+    }
+
+    /**
+     * Baris dokumen yang ditanggung $dokumen, sudah dinormalkan.
+     *
+     * @return array<int, array{number:string, date:?string, amount:float}>
+     */
+    public function barisDokumen(string $kode, Model $dokumen): array
+    {
+        $penjelas = $this->penjelasBaris($kode);
+
+        if ($penjelas === null || ! method_exists($dokumen, $penjelas['relation'])) {
+            return [];
+        }
+
+        $baris = $dokumen->{$penjelas['relation']};
+
+        if ($baris === null) {
+            return [];
+        }
+
+        $hasil = [];
+
+        foreach ($baris as $satu) {
+            /*
+            | Dokumen yang ditanggung bisa SUDAH TERHAPUS sementara barisnya
+            | masih tercatat. Nomornya dikosongkan alih-alih menggagalkan
+            | seluruh laporan: satu baris tanpa nomor masih memberi tahu
+            | bahwa ada sesuatu di sana, laporan yang gagal terbit tidak.
+            */
+            $terkait = ! empty($penjelas['document'])
+                ? ($satu->{$penjelas['document']} ?? null)
+                : $satu;
+
+            $hasil[] = [
+                'number' => (string) ($terkait->{$penjelas['number']} ?? ''),
+                'date' => $satu->{$penjelas['date']} ?? null,
+                'amount' => (float) ($satu->{$penjelas['amount']} ?? 0),
+            ];
+        }
+
+        return $hasil;
+    }
+
+    /**
+     * Penjelas 'lines' milik satu jenis dokumen, atau null bila jenis itu
+     * tidak menanggung dokumen lain.
+     *
+     * Keempat kunci wajib diperiksa, bukan hanya keberadaan 'lines': entri
+     * setengah jadi di config akan membuat barisDokumen() membaca properti
+     * bernama string kosong dan menghasilkan baris berisi nol semua -- rusak
+     * tanpa satu pun galat yang terlihat.
+     *
+     * @return array{relation:string, document:?string, number:string, date:string, amount:string}|null
+     */
+    private function penjelasBaris(string $kode): ?array
+    {
+        if (! $this->has($kode)) {
+            return null;
+        }
+
+        $penjelas = $this->get($kode)['lines'] ?? null;
+
+        if (! is_array($penjelas)) {
+            return null;
+        }
+
+        foreach (['relation', 'number', 'date', 'amount'] as $wajib) {
+            if (empty($penjelas[$wajib])) {
+                return null;
+            }
+        }
+
+        return [
+            'relation' => (string) $penjelas['relation'],
+            'document' => isset($penjelas['document']) ? (string) $penjelas['document'] : null,
+            'number' => (string) $penjelas['number'],
+            'date' => (string) $penjelas['date'],
+            'amount' => (string) $penjelas['amount'],
+        ];
+    }
+
+    public function lampiran(string $kode, Model $dokumen)
+    {
+        if (!$this->has($kode) || !method_exists($dokumen, 'attachments')) {
+            return collect();
+        }
+
+        $dokumen->loadMissing('attachments');
+
+        return collect($dokumen->attachments)->values();
     }
 }

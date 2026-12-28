@@ -8,6 +8,7 @@ use App\Models\CashAdvance;
 use App\Models\CashAdvanceRealization;
 use App\Models\Claim;
 use App\Models\FundRequestRevision;
+use App\Models\JournalVoucher;
 use App\Models\Notification;
 use App\Models\PettyCash;
 use App\Models\PettyCashTopup;
@@ -138,6 +139,22 @@ class RevisionNotifier
             'url' => '/fund_request/petty_cash_topup',
             'number' => 'topup_number',
             'label' => 'Top Up Petty Cash',
+        ],
+
+        /*
+        | Jurnal Umum, sejak 16 Des 2026. Tanpa email, sama seperti tiga modul
+        | di atasnya.
+        |
+        | Nomornya dibaca dari `voucher_number`. Draft Jurnal Umum bernomor
+        | sementara (DRAFT/JV/...) sampai diajukan, sama seperti modul lain,
+        | jadi tidak ada keadaan di mana kolom ini kosong saat kabar revisi
+        | dikirim -- revisi hanya mungkin sesudah dokumennya diajukan.
+        */
+        JournalVoucher::class => [
+            'code' => 'journal_voucher',
+            'url' => '/general_ledger/journal_voucher',
+            'number' => 'voucher_number',
+            'label' => 'Jurnal Umum',
         ],
     ];
 

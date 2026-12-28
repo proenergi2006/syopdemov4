@@ -33,10 +33,27 @@ class JournalVoucherApproval extends Model
     public const APPROVAL_MODE_ANY = 'ANY';
     public const APPROVAL_MODE_ALL = 'ALL';
 
+    /*
+    | Enam keadaan, dan dua di antaranya mudah tertukar.
+    |
+    | PENDING: tahapnya ada di rantai, tetapi belum gilirannya -- approvernya
+    | belum boleh berbuat apa pun dan tidak dikabari.
+    | WAITING: inilah tahap yang BERJALAN; yang menunggu keputusan sekarang.
+    |
+    | Pembedaan ini yang dipakai seluruh modul ber-approval di aplikasi ini,
+    | dan yang dibaca kueri "menunggu approval saya": ia mencari tahap WAITING
+    | ber-step_order terkecil, bukan sekadar tahap yang belum selesai.
+    */
+    public const STATUS_PENDING = 'PENDING';
     public const STATUS_WAITING = 'WAITING';
+
     public const STATUS_APPROVED = 'APPROVED';
     public const STATUS_REJECTED = 'REJECTED';
+
+    /** Tahap mode ANY yang sudah dipenuhi orang lain. */
     public const STATUS_SKIPPED = 'SKIPPED';
+
+    /** Ikut gugur karena dokumennya ditolak di tahap lain. */
     public const STATUS_CANCELLED = 'CANCELLED';
 
     protected $table = 'journal_voucher_approvals';

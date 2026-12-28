@@ -23,6 +23,7 @@ class PermissionModule extends Model
         'approval_document_label',
         'approval_uses_area_matrix',
         'approval_uses_transaction_category',
+        'approval_uses_source_type',
     ];
 
     protected $casts = [
@@ -30,6 +31,7 @@ class PermissionModule extends Model
         'is_active' => 'boolean',
         'approval_uses_area_matrix' => 'boolean',
         'approval_uses_transaction_category' => 'boolean',
+        'approval_uses_source_type' => 'boolean',
     ];
 
     /**

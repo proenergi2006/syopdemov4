@@ -702,7 +702,7 @@ onMounted(() => {
       :open-revision="revisiTerbuka"
     />
     <VAlert
-      v-if="!canUpdate"
+      v-if="permissionStore.isLoaded && !canUpdate"
       type="warning"
       variant="tonal"
     >

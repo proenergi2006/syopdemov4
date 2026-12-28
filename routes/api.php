@@ -133,6 +133,29 @@ Route::get(
     ->where('publicId', '.*')
     ->middleware('signed:relative');
 
+/*
+|--------------------------------------------------------------------------
+| Cetakan Jurnal Umum
+|--------------------------------------------------------------------------
+| DI SINI, bukan di blok cetakan bawah bersama FPU dan Perdin, dan alasannya
+| sama persis dengan Other Payment di atas: 'journal-voucher/{publicId}'
+| di dalam group auth bersegmen bebas (.*) karena id terenkripsinya memuat
+| garis miring. Didaftarkan sesudahnya, rute ini tidak pernah tercapai --
+| yang di atas lebih dulu mencocoki publicId = '<id>/print-signed', lalu
+| middleware auth-nya menjawab "Unauthenticated." pada tautan yang justru
+| sengaja dibuat tanpa token.
+|
+| where('publicId', '.*') tetap perlu di sini juga, kalau tidak Laravel
+| memotong id-nya pada garis miring pertama dan menjawab 404.
+|--------------------------------------------------------------------------
+*/
+Route::get(
+    '/general-ledger/journal-voucher/{publicId}/print-signed',
+    [JournalVoucherController::class, 'printSigned']
+)->name('general-ledger.journal-voucher.print-signed')
+    ->where('publicId', '.*')
+    ->middleware('signed:relative');
+
 Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activity'])->group(function () {
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::get('/auth/me/permissions', [AuthController::class, 'permissions']);
@@ -953,6 +976,20 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             );
 
             /*
+            | Penolakan di meja Finance, bukan di tahap approval.
+            |
+            | Pintunya terpisah dari 'reject' karena jendelanya berbeda:
+            | yang itu hanya saat IN PROGRESS, yang ini justru SETELAH
+            | approval tuntas. Satu endpoint untuk keduanya akan menuntut
+            | penjaga yang bercabang dua di dalamnya, dan cabang yang salah
+            | berarti dokumen bisa ditolak oleh orang yang tidak berwenang.
+            */
+            Route::patch(
+                'cash-advance/{publicId}/finance-reject',
+                [CashAdvanceController::class, 'financeReject'],
+            );
+
+            /*
             | Kembalikan ke pemohon untuk direvisi.
             |
             | Satu rute untuk dua pintu -- approver yang sedang memegangnya,
@@ -1053,6 +1090,20 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             Route::patch(
                 'cash-advance-realization/{publicId}/return-for-revision',
                 [CashAdvanceRealizationController::class, 'returnForRevision'],
+            );
+
+            /*
+            | Pintu yang sama dari MEJA FINANCE, bukan dari tahap approval.
+            |
+            | Rute sendiri, bukan parameter pada rute di atas: keduanya hidup
+            | di jendela status yang berbeda, dijaga izin yang berbeda, dan
+            | yang satu mempertahankan rantai approval sementara yang lain
+            | membongkarnya. Satu rute dengan sakelar akan membuat izin yang
+            | lebih longgar membuka pintu yang lebih berat.
+            */
+            Route::patch(
+                'cash-advance-realization/{publicId}/finance-return',
+                [CashAdvanceRealizationController::class, 'financeReturn'],
             );
 
             /*
@@ -1196,6 +1247,20 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [ClaimController::class, 'cancel'],
             );
 
+            /*
+            | Penolakan di meja Finance, bukan di tahap approval.
+            |
+            | Pintunya terpisah dari 'reject' karena jendelanya berbeda:
+            | yang itu hanya saat IN PROGRESS, yang ini justru SETELAH
+            | approval tuntas. Satu endpoint untuk keduanya akan menuntut
+            | penjaga yang bercabang dua di dalamnya, dan cabang yang salah
+            | berarti dokumen bisa ditolak oleh orang yang tidak berwenang.
+            */
+            Route::patch(
+                'claim/{publicId}/finance-reject',
+                [ClaimController::class, 'financeReject'],
+            );
+
             /* Kembalikan ke pemohon untuk direvisi -- lihat FPU di atas. */
             Route::patch(
                 'claim/{publicId}/return-for-revision',
@@ -1278,6 +1343,26 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             Route::get(
                 'petty-cash/my-ceilings/{publicId}/ledger',
                 [PettyCashController::class, 'ceilingLedger'],
+            );
+
+            /*
+            | Export buku mutasi dari panel saldo. Berkasnya sama dengan yang
+            | diterbitkan layar Master Plafon; pintunya yang berbeda -- lihat
+            | keterangan di PettyCashController::exportCeilingLedger().
+            */
+            Route::get(
+                'petty-cash/my-ceilings/{publicId}/ledger-export',
+                [PettyCashController::class, 'exportCeilingLedger'],
+            );
+
+            /*
+            | Export Excel. Didaftarkan di antara rute statis yang lain,
+            | SEBELUM apiResource di bawah: tanpa itu 'export-excel'
+            | tertangkap sebagai {publicId} dokumen.
+            */
+            Route::get(
+                'petty-cash/export-excel',
+                [PettyCashController::class, 'exportExcel'],
             );
 
             /*
@@ -1374,6 +1459,16 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [PettyCashTopupController::class, 'eligiblePettyCash'],
             );
 
+            /*
+            | Export Excel. Sama seperti petty-cash: wajib berdiri sebelum
+            | apiResource di bawah, kalau tidak 'export-excel' tertangkap
+            | sebagai {publicId}.
+            */
+            Route::get(
+                'petty-cash-topup/export-excel',
+                [PettyCashTopupController::class, 'exportExcel'],
+            );
+
             Route::patch(
                 'petty-cash-topup/{publicId}/submit',
                 [PettyCashTopupController::class, 'submit'],
@@ -1427,6 +1522,16 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [PettyCashCeilingController::class, 'ledger'],
             );
 
+            /*
+            | Export buku mutasi satu plafon. Didaftarkan sebelum apiResource
+            | di bawah, kalau tidak 'ledger-export' tertangkap sebagai bagian
+            | dari rute sumber dayanya.
+            */
+            Route::get(
+                'petty-cash-ceilings/{publicId}/ledger-export',
+                [PettyCashCeilingController::class, 'exportLedger'],
+            );
+
             Route::patch(
                 'petty-cash-ceilings/{publicId}/adjust',
                 [PettyCashCeilingController::class, 'adjust'],
@@ -1476,6 +1581,17 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             Route::get(
                 'other-payment/document-detail',
                 [OtherPaymentController::class, 'documentDetail'],
+            );
+
+            /*
+            | Export Excel. Ikut di antara route statis dengan alasan yang
+            | sama: di bawah 'other-payment/{publicId}' yang bersegmen bebas,
+            | segmen 'export-excel' akan tertangkap sebagai publicId dan
+            | permintaannya berakhir di show() dengan galat dekripsi.
+            */
+            Route::get(
+                'other-payment/export-excel',
+                [OtherPaymentController::class, 'exportExcel'],
             );
 
             Route::get(
@@ -1554,6 +1670,19 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             )->where('publicId', '.*');
 
             /*
+            | Membatalkan voucher yang sudah disetujui penuh.
+            |
+            | POST, mengikuti empat rute di atasnya -- di modul ini seluruh
+            | aksi memang POST, berbeda dari Jurnal Umum yang PATCH. Yang
+            | seragam di sini bukan antar-modul, melainkan di dalam modulnya
+            | sendiri: layarnya memanggil kelimanya dengan cara yang sama.
+            */
+            Route::post(
+                'other-payment/{publicId}/cancel',
+                [OtherPaymentController::class, 'cancel'],
+            )->where('publicId', '.*');
+
+            /*
             | Pembuat tautan cetak. Yang mengembalikan PDF-nya bukan ini,
             | melainkan rute bertanda tangan di luar group auth -- lihat di
             | bawah berkas ini. Yang di sini hanya menandatangani tautannya,
@@ -1619,6 +1748,17 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
                 [JournalVoucherController::class, 'documentDetail'],
             );
 
+            /*
+            | Export Excel. Ikut di antara route statis dengan alasan yang
+            | sama: di bawah 'journal-voucher/{publicId}' yang bersegmen bebas,
+            | segmen 'export-excel' akan tertangkap sebagai publicId dan
+            | permintaannya berakhir di show() dengan galat dekripsi.
+            */
+            Route::get(
+                'journal-voucher/export-excel',
+                [JournalVoucherController::class, 'exportExcel'],
+            );
+
             Route::get(
                 'journal-voucher',
                 [JournalVoucherController::class, 'index'],
@@ -1638,6 +1778,49 @@ Route::middleware(['auth:sanctum', 'auth.token.idle', 'set.locale', 'log.activit
             Route::delete(
                 'journal-voucher/{publicId}',
                 [JournalVoucherController::class, 'destroy'],
+            )->where('publicId', '.*');
+
+            /*
+            | Keputusan. Bersegmen tetap di belakang publicId, jadi aman
+            | didaftarkan sebelum rute show yang menelan apa saja.
+            |
+            | PATCH, bukan POST: ketiganya mengubah sebagian keadaan dokumen
+            | yang sudah ada, bukan menciptakan sumber daya baru.
+            */
+            Route::patch(
+                'journal-voucher/{publicId}/submit',
+                [JournalVoucherController::class, 'submit'],
+            )->where('publicId', '.*');
+
+            Route::patch(
+                'journal-voucher/{publicId}/approve',
+                [JournalVoucherController::class, 'approve'],
+            )->where('publicId', '.*');
+
+            Route::patch(
+                'journal-voucher/{publicId}/reject',
+                [JournalVoucherController::class, 'reject'],
+            )->where('publicId', '.*');
+
+            Route::patch(
+                'journal-voucher/{publicId}/return-for-revision',
+                [JournalVoucherController::class, 'returnForRevision'],
+            )->where('publicId', '.*');
+
+            Route::patch(
+                'journal-voucher/{publicId}/cancel',
+                [JournalVoucherController::class, 'cancel'],
+            )->where('publicId', '.*');
+
+            /*
+            | Tautan cetak bertanda tangan. Yang membuka PDF-nya tab baru,
+            | dan tab tidak bisa membawa header Authorization -- karena itu
+            | layar meminta tautannya lebih dulu lewat rute bertoken ini,
+            | lalu membuka tautan yang dijawabnya.
+            */
+            Route::post(
+                'journal-voucher/{publicId}/print-url',
+                [JournalVoucherController::class, 'generatePrintUrl'],
             )->where('publicId', '.*');
 
             /* Didaftarkan PALING AKHIR -- lihat keterangan di atas. */

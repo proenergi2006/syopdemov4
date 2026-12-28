@@ -2,15 +2,19 @@
 
 namespace App\Http\Controllers\Api\Master;
 
+use App\Exports\PettyCashCeilingLedgerExport;
 use App\Http\Controllers\Controller;
 use App\Models\PettyCashCeiling;
 use App\Services\FundRequest\PettyCash\PettyCashLedgerService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Maatwebsite\Excel\Facades\Excel;
 
 /*
 |--------------------------------------------------------------------------
@@ -289,9 +293,9 @@ class PettyCashCeilingController extends Controller
             ], 403);
         }
 
-        $validated = $request->validate([
-            'per_page' => ['nullable', 'integer', 'min:1', 'max:200'],
-        ]);
+        $validated = $request->validate($this->aturanPenyaringMutasi([
+            'per_page' => ['nullable', 'integer', 'min:1', 'max:1000'],
+        ]));
 
         try {
             $plafon = $this->temukan($publicId);
@@ -299,10 +303,13 @@ class PettyCashCeilingController extends Controller
             return $this->tidakDitemukan();
         }
 
-        $halaman = $plafon->ledgers()
-            ->with('creator:id,name')
+        $kueri = $plafon->ledgers()->with('creator:id,name');
+
+        $this->terapkanPenyaringMutasi($kueri, $validated);
+
+        $halaman = $kueri
             ->orderByDesc('id')
-            ->paginate($validated['per_page'] ?? 50);
+            ->paginate($validated['per_page'] ?? 5);
 
         /*
         | Nomor dokumen di balik tiap baris. reference_id sendirian tidak
@@ -314,6 +321,13 @@ class PettyCashCeilingController extends Controller
         return response()->json([
             'success' => true,
             'data' => $halaman->through(fn ($m) => [
+                /*
+                | id ikut supaya layar punya kunci v-for yang tidak berubah
+                | saat halamannya berganti. Indeks baris tidak bisa dipakai:
+                | ia menunjuk posisi, bukan mutasinya.
+                */
+                'id' => (int) $m->id,
+
                 'entry_type' => $m->entry_type,
                 'amount' => (float) $m->amount,
                 'balance_after' => (float) $m->balance_after,
@@ -330,6 +344,166 @@ class PettyCashCeilingController extends Controller
                 'balance' => $this->ledger->balance($plafon->id),
             ],
         ], 200);
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Aturan dan penerapan saringan buku mutasi
+    |--------------------------------------------------------------------------
+    | Dipakai bersama oleh ledger() dan exportLedger(), BUKAN disalin ke
+    | keduanya. Dua salinan akan berpisah jalan pada suntingan berikutnya, dan
+    | selisihnya muncul sebagai berkas yang isinya tidak sama dengan yang
+    | terlihat di layar -- tanpa satu pun galat yang menunjukkannya.
+    |--------------------------------------------------------------------------
+    */
+
+    /**
+     * @param  array<string, mixed>  $tambahan
+     * @return array<string, mixed>
+     */
+    private function aturanPenyaringMutasi(array $tambahan = []): array
+    {
+        return array_merge([
+            'entry_type' => ['nullable', 'string', 'max:30'],
+        ], $tambahan);
+    }
+
+    /**
+     * Jenisnya diterima APA ADANYA, tidak dicocokkan ke daftar yang dikenal.
+     *
+     * Jenis yang kelak dicabut dari kode tetap punya barisnya di buku mutasi,
+     * dan menolak kodenya di saringan berarti baris itu tidak bisa dicari
+     * siapa pun lagi.
+     *
+     * @param  array<string, mixed>  $validated
+     */
+    private function terapkanPenyaringMutasi(Builder|\Illuminate\Database\Eloquent\Relations\HasMany $kueri, array $validated): void
+    {
+        if (! empty($validated['entry_type'])) {
+            $kueri->where('entry_type', strtoupper(trim((string) $validated['entry_type'])));
+        }
+    }
+
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel buku mutasi
+    |--------------------------------------------------------------------------
+    | Satu plafon per berkas, bukan seluruh cabang sekaligus: buku mutasi
+    | dibuka per cabang, dan berkas yang isinya berbeda dari layar yang
+    | memintanya akan selalu dicurigai.
+    |
+    | TIDAK BERHALAMAN. Berkasnya memuat seluruh mutasi yang lolos saringan,
+    | bukan lima baris yang kebetulan sedang terlihat.
+    |--------------------------------------------------------------------------
+    */
+    public function exportLedger(string $publicId, Request $request)
+    {
+        try {
+            $user = $request->user();
+
+            if (! $user) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden_view'),
+                ], 401);
+            }
+
+            /*
+            | Bahasa judul kolomnya mengikuti layar yang memintanya. Di sini
+            | setLocale() memang dipakai -- berbeda dengan cetakan PDF yang
+            | memakai trans($kunci, [], $bahasa) -- karena judul kolom dibentuk
+            | kelas export yang dipanggil Maatwebsite jauh di luar jangkauan
+            | controller.
+            */
+            $bahasa = strtolower(trim((string) $request->query('lang', 'id')));
+
+            if (! in_array($bahasa, ['id', 'en'], true)) {
+                $bahasa = 'id';
+            }
+
+            app()->setLocale($bahasa);
+
+            /*
+            | DUA GERBANG, dan keduanya wajib. Izin view lebih dulu, syarat
+            | yang sama persis dengan ledger(): tanpa ia, akun yang memegang
+            | izin export tetapi tidak boleh melihat buku mutasi tetap
+            | menerima berkasnya.
+            */
+            if (! $user->hasPermission('master_petty_cash_ceiling.view')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden_view'),
+                ], 403);
+            }
+
+            if (! $user->hasPermission('master_petty_cash_ceiling.export')) {
+                return response()->json([
+                    'success' => false,
+                    'message' => __('petty_cash_ceiling_messages.export.forbidden'),
+                ], 403);
+            }
+
+            /* Aturannya SAMA PERSIS dengan ledger(), tanpa per_page dan page. */
+            $validated = $request->validate($this->aturanPenyaringMutasi([
+                'lang' => ['nullable', 'string', 'max:5'],
+            ]));
+
+            try {
+                $plafon = PettyCashCeiling::query()
+                    ->with(['branchData:id,nama_cabang,inisial_cabang', 'departmentData:id,kode,nama'])
+                    ->findOrFail(\Illuminate\Support\Facades\Crypt::decryptString($publicId));
+            } catch (ModelNotFoundException) {
+                return $this->tidakDitemukan();
+            }
+
+            $kueri = $plafon->ledgers()->with('creator:id,name');
+
+            $this->terapkanPenyaringMutasi($kueri, $validated);
+
+            $mutasi = $kueri->orderByDesc('id')->get();
+
+            /*
+            | Nomor dokumen di balik tiap baris, satu kueri untuk seluruhnya.
+            | Lihat PettyCashLedgerService::referenceNumbers().
+            */
+            $nomor = $this->ledger->referenceNumbers($mutasi);
+
+            $baris = $mutasi->map(fn ($m) => (object) [
+                'entry_type' => $m->entry_type,
+                'amount' => (float) $m->amount,
+                'balance_after' => (float) $m->balance_after,
+                'reference_type' => $m->reference_type,
+                'reference_id' => $m->reference_id,
+                'notes' => $m->notes,
+                'created_by' => $m->creator?->name,
+                'created_at' => $m->created_at,
+            ]);
+
+            $namaBerkas = __('petty_cash_ceiling_messages.export.filename')
+                . '_' . now()->format('Ymd_His')
+                . '.xlsx';
+
+            return Excel::download(
+                new PettyCashCeilingLedgerExport($plafon, $baris, $nomor),
+                $namaBerkas,
+            );
+        } catch (ValidationException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            Log::error('[MASTER PLAFON PETTY CASH] Export buku mutasi error', [
+                'message' => $e->getMessage(),
+                'file' => $e->getFile(),
+                'line' => $e->getLine(),
+                'request' => $request->all(),
+                'user_id' => $request->user()?->id,
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => __('petty_cash_ceiling_messages.export.failed'),
+                'debug' => app()->environment('local') ? $e->getMessage() : null,
+            ], 500);
+        }
     }
 
     /**

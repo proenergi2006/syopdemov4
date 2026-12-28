@@ -8,6 +8,8 @@ use App\Models\PettyCashCeiling;
 use App\Models\PettyCashClaim;
 use App\Models\PettyCashTopup;
 use App\Models\User;
+use App\Support\DocumentChainGuard;
+use App\Support\OtherPaymentDisbursementGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -492,6 +494,35 @@ class PettyCashService
         }
 
         /*
+        | DOKUMEN TERATAS DULU
+        |
+        | Petty Cash yang sudah diangkat Other Payment tidak boleh dibatalkan
+        | dari sini. Vouchernya sudah memakai nomor dan nominal dokumen ini,
+        | dan sejak 22 Desember 2026 ia bahkan sudah berdiri di Accurate sejak
+        | penyimpanan pertamanya -- membatalkan petty cash-nya lebih dulu
+        | meninggalkan voucher yang menunjuk pengajuan yang sudah tidak
+        | berlaku, tanpa satu pun layar yang memberi tahu siapa pun.
+        |
+        | Draft pun menahan. Syarat "mana yang masih berdiri" ada di
+        | DocumentChainGuard, satu rumah untuk semua modul.
+        */
+        $voucher = DocumentChainGuard::firstLive(
+            OtherPaymentDisbursementGuard::vouchersHolding('PETTY_CASH', (int) $pettyCash->id),
+        );
+
+        if ($voucher) {
+            return [
+                'ok' => false,
+                'message' => DocumentChainGuard::message(
+                    __('document_chain.module.petty_cash'),
+                    __('document_chain.module.other_payment'),
+                    $voucher,
+                    'other_payment_number',
+                ),
+            ];
+        }
+
+        /*
         | Satu jam untuk dua tulisan, bukan dua kali now().
         |
         | Jam pembatalan dokumennya dan jam lepasnya claim-claimnya menandai
@@ -663,12 +694,23 @@ class PettyCashService
     }
 
     /**
-     * Menerapkan top up yang sudah disetujui penuh.
+     * Mengisi saldo plafon dari sebuah top up.
      *
-     * Dipanggil dari aksi approve, tepat setelah mesin approval menyatakan
-     * rantainya tuntas.
+     * BUKAN lagi dipanggil dari aksi approve top up. Sejak 16 Desember 2026
+     * pengisiannya menunggu Jurnal Umum atas dokumen itu disetujui penuh;
+     * jalur itulah yang memanggil metode ini, dan sampai alur approval
+     * Jurnal Umum dibangun, metode ini memang belum punya pemanggil.
+     *
+     * Ditinggalkan utuh dan bukan dihapus karena bentuknya sudah benar dan
+     * sudah teruji; yang berubah hanyalah siapa yang menekannya.
+     *
+     * Aman dipanggil dua kali: dokumen yang credited_at-nya sudah terisi
+     * mengembalikan saldo berjalan apa adanya tanpa menulis baris kedua.
+     * Penjagaan itu ada di sini, bukan di pemanggilnya, karena satu baris
+     * TOPUP yang terlanjur ganda tidak akan terlihat dari saldo -- saldonya
+     * memang naik seperti yang diharapkan.
      */
-    public function applyApprovedTopup(PettyCashTopup $topup, User $user): float
+    public function isiSaldoDariTopup(PettyCashTopup $topup, User $user): float
     {
         $this->assertDalamTransaksi();
 
@@ -676,7 +718,16 @@ class PettyCashService
             ->whereKey($topup->petty_cash_ceiling_id)
             ->firstOrFail();
 
+        if ($topup->sudahMengisiSaldo()) {
+            return $this->ledger->balance($plafon->id);
+        }
+
         $mutasi = $this->ledger->recordTopup($plafon, $topup, $user);
+
+        $topup->forceFill([
+            'credited_by' => $user->id,
+            'credited_at' => now(),
+        ])->save();
 
         return (float) $mutasi->balance_after;
     }
@@ -715,15 +766,16 @@ class PettyCashService
         | hanya kepemilikan dokumennya.
         |
         | Claim sendiri selalu lolos. Claim orang lain hanya lolos bila scope
-        | permissionnya mengizinkan DAN pemohonnya bukan role level 1 -- lihat
-        | PettyCashEligibilityService::bolehBundelClaim().
+        | permissionnya mengizinkan DAN pemohonnya bukan role level 1 atau 2
+        | -- lihat PettyCashEligibilityService::bolehBundelClaim().
         */
         if (!$this->kelayakan->bolehBundelClaim($pelaku, $claim)) {
             throw ValidationException::withMessages([
                 'claims' => [sprintf(
                     'Claim %s tidak bisa Anda ajukan. Claim milik orang lain hanya bisa '
                     . 'diwakilkan bila wewenang Anda mencakupnya, dan pemohonnya bukan '
-                    . 'jajaran staf -- yang wajib mengajukan petty cash-nya sendiri.',
+                    . 'jajaran staf atau supervisor -- yang wajib mengajukan petty '
+                    . 'cash-nya sendiri.',
                     $claim->claim_number,
                 )],
             ]);

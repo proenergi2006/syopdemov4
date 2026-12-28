@@ -164,7 +164,12 @@ class PettyCashLedgerService
     }
 
     /**
-     * Pengisian kembali yang sudah disetujui penuh.
+     * Pengisian kembali dari sebuah top up.
+     *
+     * Dipanggil ketika Jurnal Umum atas top up itu disetujui penuh, bukan
+     * ketika top up-nya sendiri disetujui. Satu-satunya pintunya adalah
+     * PettyCashService::isiSaldoDariTopup(), yang menstempel credited_at
+     * supaya baris ini tidak bisa ditulis dua kali.
      */
     public function recordTopup(
         PettyCashCeiling $ceiling,

@@ -206,6 +206,40 @@ class OtherPaymentNotificationService
         );
     }
 
+    /**
+     * Vouchernya dibatalkan sesudah disetujui penuh.
+     *
+     * Kabarnya ke PEMBUATNYA, bukan ke para approver. Yang mereka setujui
+     * memang sudah berlalu; yang perlu tahu vouchernya tidak lagi berlaku --
+     * dan bahwa dokumennya sudah dicabut dari Accurate -- adalah orang yang
+     * membuatnya, karena dialah yang akan ditanyai.
+     */
+    public function dibatalkan(OtherPayment $otherPayment, User $pembatal): void
+    {
+        $pemohon = $this->pemohonId($otherPayment);
+
+        if (!$pemohon) {
+            return;
+        }
+
+        /* Pembatalnya sendiri tidak perlu dikabari tindakannya sendiri. */
+        if ((int) $pemohon === (int) $pembatal->id) {
+            return;
+        }
+
+        $this->simpan(
+            $pemohon,
+            'other_payment_cancelled',
+            'notification_messages.other_payment.cancelled.title',
+            'notification_messages.other_payment.cancelled.message',
+            [
+                'other_payment_number' => $this->nomor($otherPayment),
+                'canceller_name' => $pembatal->name ?? '-',
+            ],
+            $otherPayment,
+        );
+    }
+
     /*
     |--------------------------------------------------------------------------
     | Baris approval -> daftar pengguna

@@ -3,18 +3,13 @@ import { computed, ref } from 'vue'
 import type { Anchor } from 'vuetify/lib/components'
 
 import axios from '@axios'
-import { useAppAbility } from '@/plugins/casl/useAppAbility'
 import { clearAuthSession } from '@/router'
-import { usePermissionStore } from '@/stores/permission'
 import {
   closeAlert,
   showConfirmAlert,
   showErrorToast,
   showLoadingAlert,
 } from '@/utils/alert'
-
-const ability = useAppAbility()
-const permissionStore = usePermissionStore()
 
 const logoutLoading = ref(false)
 
@@ -127,25 +122,29 @@ const goToLegacySyop = (): void => {
 const clearAuthStorageAndRedirect = (): void => {
   /*
   |--------------------------------------------------------------------------
-  | Bersihkan Pinia permission
-  |--------------------------------------------------------------------------
-  */
-  permissionStore.clearPermissions()
-
-  /*
-  |--------------------------------------------------------------------------
-  | Bersihkan ability CASL yang masih aktif di memory
-  |--------------------------------------------------------------------------
-  */
-  ability.update([])
-
-  /*
-  |--------------------------------------------------------------------------
   | Bersihkan cookie, localStorage, sessionStorage,
   | dan Authorization header Axios
   |--------------------------------------------------------------------------
   */
   clearAuthSession()
+
+  /*
+  |--------------------------------------------------------------------------
+  | Pinia permission dan CASL ability SENGAJA tidak dikosongkan di sini
+  |--------------------------------------------------------------------------
+  | Keduanya hanya hidup di memory, dan baris di bawah memuat ulang seluruh
+  | aplikasi -- memory itu dibuang dengan sendirinya.
+  |
+  | Mengosongkannya lebih dulu justru merugikan: halaman yang sedang terbuka
+  | ikut menghitung ulang, daftar menunya mendadak kosong, dan halaman yang
+  | memeriksa izin sempat menampilkan "Anda tidak memiliki akses ke halaman
+  | ini" -- menuduh orangnya tidak berhak tepat pada detik ia sedang keluar.
+  |
+  | Tokennya sudah dicabut di clearAuthSession() di atas, jadi seandainya
+  | pemuatan ulang gagal sekalipun, tidak ada permintaan yang masih bisa
+  | lewat.
+  |--------------------------------------------------------------------------
+  */
 
   /*
   |--------------------------------------------------------------------------

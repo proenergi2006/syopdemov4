@@ -13,13 +13,18 @@ import {
   showSuccessToast,
 } from '@/utils/alert'
 import { getApiErrorMessage } from '@/utils/apiHelper'
+import { ringkasanDokumenSumber } from '@/utils/otherPaymentSourceSummary'
+import type { KolomRingkasan } from '@/utils/otherPaymentSourceSummary'
 import DecisionDialog from '@/components/approval/DecisionDialog.vue'
 import { approvalStatusColor } from '@/utils/approvalStatus'
+import { documentStatusColor } from '@/utils/documentStatus'
 import { buildPrintLoadingPage } from '@/utils/printLoadingPage'
 import RevisionHistory from '@/components/fund_request/RevisionHistory.vue'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 import type { RevisionEntry } from '@/components/fund_request/revision'
 import { usePolling } from '@core/composable/usePolling'
 import { useNotificationRefresh } from '@core/composable/useNotificationRefresh'
+import { useDebouncedSearch } from '@core/composable/useDebouncedSearch'
 import { useRefreshStamp } from '@core/composable/useRefreshStamp'
 import type { OpsiMuat } from '@core/composable/useRefreshStamp'
 import { usePermissionStore } from '@/stores/permission'
@@ -50,6 +55,10 @@ interface OtherPaymentRow {
    * bukan aturan yang kebetulan berlaku hari ini.
    */
   document_types: string[]
+
+  /* Jenis yang sama, sudah berlabel. Ini yang ditampilkan. */
+  document_type_labels: string[]
+
   source_numbers: string[]
   branch: string | null
   department: string | null
@@ -112,6 +121,13 @@ interface OtherPaymentRow {
 
   /* Hanya voucher yang sudah disetujui penuh yang boleh dicetak. */
   can_print?: boolean
+
+  /*
+   * Membatalkan: izin + cakupan + status APPROVED, bukan rantai approval.
+   * Rantainya sudah habis -- yang membatalkan pemegang izin, bukan penilai
+   * berikutnya.
+   */
+  can_cancel?: boolean
 }
 
 /*
@@ -130,6 +146,19 @@ interface Lampiran {
 
 interface DokumenItem {
   no: number
+
+  /*
+   * Penanda kelompok baris. Hanya terisi pada dokumen yang barisnya
+   * berkelompok -- petty cash memecah rinciannya sampai ke item claim, dan
+   * tanpa ini yang memilih akun untuk baris ke-5 tidak punya cara tahu item
+   * itu milik claim yang mana. Pada FPU dan Claim keempatnya null, dan layar
+   * tidak menggambar kepala kelompok apa pun.
+   */
+  group_key: number | null
+  group_number: string | null
+  group_subject: string | null
+  group_amount: number | null
+
   date: string | null
   description: string | null
   category: string | null
@@ -171,6 +200,16 @@ interface DokumenRincian {
   requester: string | null
   received_at: string | null
   scheduled_payment_date: string | null
+
+  /*
+   * Kolom mana yang BERARTI bagi jenis dokumen ini, dari config di server.
+   * Kosong atau tidak dikirim berarti daftar penuh.
+   */
+  detail_fields?: string[] | null
+
+  /* Penyiap formulir, hanya terisi bila ia bukan pemohonnya sendiri. */
+  prepared_by?: string | null
+
   items: DokumenItem[]
 }
 
@@ -197,6 +236,7 @@ interface OtherPaymentDetail {
   other_payment_number: string | null
   date: string | null
   document_types: string[]
+  document_type_labels: string[]
   source_numbers: string[]
   branch: string | null
   department: string | null
@@ -251,6 +291,7 @@ interface OtherPaymentDetail {
   can_submit?: boolean
   can_return_for_revision?: boolean
   can_print?: boolean
+  can_cancel?: boolean
 
   revision_count?: number
 
@@ -286,7 +327,7 @@ interface PilihanUmum {
   title: string
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const router = useRouter()
 const permissionStore = usePermissionStore()
 const navigationStore = useNavigationStore()
@@ -353,6 +394,7 @@ const totalPage = ref(1)
 
 const canView = computed(() => permissionStore.can('other_payment.view'))
 const canCreate = computed(() => permissionStore.can('other_payment.create'))
+const canExport = computed(() => permissionStore.can('other_payment.export'))
 
 /*
 | Tidak ada canUpdate/canDelete di layar ini. Boleh tidaknya mengubah atau
@@ -431,22 +473,20 @@ const tanggal = (nilai: string | null): string => {
   })
 }
 
-const warnaStatus = (status: string): string => {
-  const peta: Record<string, string> = {
-    'DRAFT': 'secondary',
-    'IN PROGRESS': 'warning',
-    'NEED REVISION': 'warning',
-    'APPROVED': 'success',
-    'REJECTED': 'error',
-    'CANCELLED': 'secondary',
-  }
+/* Peta warna status dokumen bersama -- lihat utils/documentStatus.ts. */
+const warnaStatus = documentStatusColor
 
-  return peta[status] ?? 'secondary'
-}
-
-/* Status yang belum punya terjemahan ditampilkan apa adanya, bukan sebagai kunci. */
+/*
+| Status yang belum punya terjemahan ditampilkan apa adanya, bukan sebagai
+| kunci.
+|
+| Namespace-nya 'other_payment', bukan 'otherPayment' -- ejaan punuk unta
+| tidak pernah ketemu, jadi jaring pengaman di bawah menelannya diam-diam dan
+| chip statusnya selama ini berbunyi "IN PROGRESS" alih-alih "Proses
+| Approval", padahal terjemahannya ada di other_payment.json.
+*/
 const labelStatus = (status: string): string => {
-  const kunci = `otherPayment.status.${status}`
+  const kunci = `other_payment.status.${status}`
   const hasil = t(kunci)
 
   return hasil === kunci ? status : hasil
@@ -475,7 +515,7 @@ let nomorPermintaanDaftar = 0
 | membuang undefined dari query string, sehingga server menerima permintaan
 | yang bersih tanpa perlu menyaring nilai kosong sendiri.
 */
-const buildFilterParams = (): Record<string, unknown> => ({
+const penyaringDaftar = (): Record<string, unknown> => ({
   search: filter.search || undefined,
   status: filter.status || undefined,
   document_type: filter.documentType || undefined,
@@ -532,7 +572,7 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
       params: {
         page: currentPage.value,
         per_page: rowPerPage.value,
-        ...buildFilterParams(),
+        ...penyaringDaftar(),
       },
     })
 
@@ -567,6 +607,82 @@ const fetchRows = async (opsi: OpsiMuat = {}): Promise<void> => {
 | dengan pemuatan pilihan penyaring. Dibiarkan segera di sini, permintaannya
 | berangkat dua kali setiap halaman dibuka.
 */
+/*
+|------------------------------------------------------------------------------
+| Export Excel
+|------------------------------------------------------------------------------
+| Penyaring yang sedang aktif IKUT DIKIRIM, parameter yang sama persis dengan
+| permintaan daftarnya. Berkas yang diunduh karena itu berisi tepat baris yang
+| sedang terlihat di layar -- bukan seluruh isi tabel.
+|
+| responseType 'blob' wajib: tanpa itu Axios memperlakukan biner xlsx sebagai
+| teks, dan berkas yang terunduh rusak tanpa satu pun galat yang terlihat.
+|------------------------------------------------------------------------------
+*/
+const sedangExport = ref(false)
+
+const exportExcel = async (): Promise<void> => {
+  if (sedangExport.value)
+    return
+
+  sedangExport.value = true
+
+  try {
+    showLoadingAlert(
+      t('other_payment.list.export.loading'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.get('/cash-bank/other-payment/export-excel', {
+      params: {
+        lang: locale.value === 'en' ? 'en' : 'id',
+        ...penyaringDaftar(),
+      },
+      responseType: 'blob',
+    })
+
+    /*
+    | Nama berkas diambil dari header Content-Disposition supaya mengikuti
+    | penamaan server, termasuk cap waktunya.
+    */
+    const disposition = String(response.headers?.['content-disposition'] ?? '')
+    const cocok = disposition.match(/filename="?([^";]+)"?/i)
+
+    const namaBerkas = cocok?.[1]
+      ? decodeURIComponent(cocok[1].trim())
+      : 'Other_Payment.xlsx'
+
+    const urlBlob = window.URL.createObjectURL(new Blob([response.data]))
+    const tautan = document.createElement('a')
+
+    tautan.href = urlBlob
+    tautan.setAttribute('download', namaBerkas)
+    document.body.appendChild(tautan)
+    tautan.click()
+    tautan.remove()
+
+    window.URL.revokeObjectURL(urlBlob)
+
+    closeAlert()
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: t('other_payment.list.export.success'),
+    })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: t('other_payment.list.export.failed'),
+    })
+  }
+  finally {
+    sedangExport.value = false
+  }
+}
+
 /*
 | Jalur cepat: lonceng notifikasi yang menyegarkan daftar ini.
 |
@@ -621,6 +737,21 @@ const terapkanFilter = async (): Promise<void> => {
 
   await fetchRows()
 }
+
+/*
+| Kolom cari menyaring sambil diketik, ditunda 400 md supaya tidak menembakkan
+| satu permintaan per ketukan huruf. Dulu ia hanya menyaring saat Enter
+| ditekan, sementara kelima kolom penyaring di sebelahnya menyaring seketika --
+| jadi yang mengetik kata kunci lalu melihat tabelnya tidak berubah wajar
+| menyimpulkan penyaringnya rusak.
+|
+| terapkanSegera dipasang di Enter dan tombol silang: keduanya pernyataan
+| tegas, jadi penundaannya dibatalkan dan permintaannya berangkat sekarang.
+*/
+const { terapkanSegera: cariSekarang } = useDebouncedSearch(
+  () => filter.search,
+  terapkanFilter,
+)
 
 const resetFilters = async (): Promise<void> => {
   filter.search = ''
@@ -701,7 +832,7 @@ const belumDiAccurate = (row: OtherPaymentRow): boolean => row.accurate_in_sync 
 */
 const adaAksi = (row: OtherPaymentRow): boolean =>
   canView.value || bolehDiubah(row) || bolehDihapus(row) || bolehDiajukan(row)
-  || row.can_print === true
+  || row.can_print === true || row.can_cancel === true
 
 /*
 |--------------------------------------------------------------------------
@@ -833,23 +964,14 @@ const isiAtauStrip = (nilai: string | null | undefined): string =>
 /*
 | Ringkasan satu dokumen untuk isi accordion.
 |
-| Disusun sebagai daftar pasangan label-nilai, bukan ditulis satu per satu di
-| markup: isinya sama untuk setiap dokumen, dan menuliskannya berulang berarti
-| sembilan tempat yang harus diubah setiap kali satu kolom ditambah. Susunannya
-| sengaja sama dengan halaman buat dan ubah -- yang memeriksa voucher membaca
+| Kolom mana yang ditampilkan datang dari server (detail_fields), bukan
+| ditetapkan di sini: petty cash tidak mengenal keterangan transaksi, berkas
+| diterima, maupun jadwal pembayaran. Penyusunnya dipakai bersama oleh
+| halaman buat, ubah, dan modal detail -- yang memeriksa voucher membaca
 | kolom yang sama di tempat yang sama.
 */
-const ringkasanDokumen = (r: DokumenRincian): Array<{ label: string; nilai: string }> => [
-  { label: t('other_payment.create.detail.date'), nilai: tanggal(r.date) },
-  { label: t('other_payment.create.detail.subject'), nilai: isiAtauStrip(r.subject) },
-  { label: t('other_payment.create.detail.branch'), nilai: isiAtauStrip(r.branch) },
-  { label: t('other_payment.create.detail.department'), nilai: isiAtauStrip(r.department) },
-  { label: t('other_payment.create.detail.category'), nilai: isiAtauStrip(r.transaction_category) },
-  { label: t('other_payment.create.detail.requester'), nilai: isiAtauStrip(r.requester) },
-  { label: t('other_payment.create.detail.receivedAt'), nilai: tanggal(r.received_at) },
-  { label: t('other_payment.create.detail.scheduledPaymentDate'), nilai: tanggal(r.scheduled_payment_date) },
-  { label: t('other_payment.create.detail.amount'), nilai: rupiah(r.total_amount) },
-]
+const ringkasanDokumen = (r: DokumenRincian): KolomRingkasan[] =>
+  ringkasanDokumenSumber(r, { t, tanggal, rupiah, isiAtauStrip })
 
 const jumlahBukti = computed<number>(() => detail.value?.attachments?.total ?? 0)
 
@@ -890,6 +1012,15 @@ const jumlahKelompok = (k: { items: DokumenItem[] }): number =>
 /* Kolom qty hanya muncul bila ADA dokumen yang memakainya. */
 const adaKolomQty = computed<boolean>(() =>
   kelompokItem.value.some(k => k.items.some(i => i.qty !== null || i.unit_price !== null)))
+
+/*
+| Jumlah kolom tabel rincian, dipakai kepala kelompok yang membentang.
+|
+| Dihitung, bukan ditulis angkanya: kolom Qty dan Harga Satuan muncul hanya
+| bila ada dokumen yang memakainya, dan colspan yang keliru membuat barisnya
+| meleset dari lebar tabelnya.
+*/
+const jumlahKolomItem = computed<number>(() => (adaKolomQty.value ? 9 : 7))
 
 /*
 | Pilihan akun, dikunci "<public_id dokumen>:<nomor baris>".
@@ -1005,7 +1136,7 @@ const rantaiDitampilkan = computed<RiwayatApproval[]>(() =>
 | dibaca dari daftarnya, bukan dari kolom tersendiri: bentuk jawabannya
 | mengikuti sumbernya, bukan aturan yang kebetulan berlaku hari ini.
 */
-const jenisDetail = computed<string>(() => (detail.value?.document_types ?? [])[0] ?? '')
+const jenisDetail = computed<string>(() => (detail.value?.document_type_labels ?? [])[0] ?? '')
 
 const kasBankDetail = computed<string>(() => {
   const nomor = (detail.value?.cash_bank_account_no ?? '').trim()
@@ -1054,7 +1185,7 @@ interface SasaranKeputusan {
   other_payment_number: string | null
 }
 
-type JalurKeputusan = 'approve' | 'reject' | 'return'
+type JalurKeputusan = 'approve' | 'reject' | 'return' | 'cancel'
 
 /*
 | SATU DIALOG UNTUK TIGA KEPUTUSAN.
@@ -1101,6 +1232,7 @@ const bukaKeputusan = (jalur: JalurKeputusan, row?: OtherPaymentRow): void => {
 const setujui = (row?: OtherPaymentRow): void => bukaKeputusan('approve', row)
 const tolak = (row?: OtherPaymentRow): void => bukaKeputusan('reject', row)
 const kembalikan = (row?: OtherPaymentRow): void => bukaKeputusan('return', row)
+const batalkan = (row?: OtherPaymentRow): void => bukaKeputusan('cancel', row)
 
 /*
 | Pembungkus tanpa argumen untuk kaki modal detail.
@@ -1114,6 +1246,7 @@ const kembalikan = (row?: OtherPaymentRow): void => bukaKeputusan('return', row)
 const setujuiDetail = (): void => bukaKeputusan('approve')
 const tolakDetail = (): void => bukaKeputusan('reject')
 const kembalikanDetail = (): void => bukaKeputusan('return')
+const batalkanDetail = (): void => bukaKeputusan('cancel')
 
 const nomorKeputusan = computed<string>(() =>
   sasaranKeputusan.value?.other_payment_number || t('other_payment.list.notNumbered'))
@@ -1139,6 +1272,26 @@ const konfigKeputusan = computed(() => {
       confirmColor: 'error',
       minLength: 1,
       requiredMessage: t('other_payment.detail.reject.notesRequired'),
+    }
+  }
+
+  if (jalurKeputusan.value === 'cancel') {
+    return {
+      title: t('other_payment.detail.cancel.dialogTitle', { number }),
+      subtitle: t('other_payment.detail.cancel.dialogSubtitle'),
+      notesLabel: t('other_payment.detail.cancel.notesLabel'),
+      notesPlaceholder: t('other_payment.detail.cancel.notesPlaceholder'),
+      confirmText: t('other_payment.detail.cancel.confirmButton'),
+      confirmColor: 'error',
+
+      /*
+      | Tiga huruf, angka yang SAMA dengan penjaga di server. Alasannya
+      | dituntut karena pembatalan mencabut dokumennya dari Accurate: ia
+      | satu-satunya keterangan yang tersisa tentang kenapa pembukuan tidak
+      | lagi memuatnya.
+      */
+      minLength: 3,
+      requiredMessage: t('other_payment.detail.cancel.notesRequired'),
     }
   }
 
@@ -1192,14 +1345,28 @@ const jalankanKeputusan = async (catatan: string | null): Promise<void> => {
 
   memproses.value = true
 
+  /*
+  | NAMESPACE-nya 'other_payment', bukan 'otherPayment'.
+  |
+  | Berkas locale-nya didaftarkan sebagai other_payment di
+  | plugins/i18n/locales/{id,en}/index.ts, jadi ejaan punuk unta tidak pernah
+  | ketemu dan t() mengembalikan kuncinya sendiri -- dialog pemuatan selama
+  | ini berbunyi "otherPayment.detail.approve.loading" apa adanya.
+  */
   showLoadingAlert(
-    revisi ? t('common.alert.processing') : t(`otherPayment.detail.${jalur}.loading`),
+    revisi ? t('common.alert.processing') : t(`other_payment.detail.${jalur}.loading`),
     t('common.alert.pleaseWait'),
   )
 
+  /*
+  | Nama ruasnya: 'return' -> return-for-revision, sisanya memakai namanya
+  | sendiri. Dipisah ke variabel supaya tidak dihitung dua kali di bawah.
+  */
+  const ruas = revisi ? 'return-for-revision' : jalur
+
   try {
     const { data } = await axios.post(
-      `${ENDPOINT}/${encodeURIComponent(sasaran.public_id)}/${revisi ? 'return-for-revision' : jalur}`,
+      `${ENDPOINT}/${encodeURIComponent(sasaran.public_id)}/${ruas}`,
 
       /*
       | Nama kolomnya berbeda, dan itu bukan kelalaian: menyetujui dan
@@ -1219,7 +1386,7 @@ const jalankanKeputusan = async (catatan: string | null): Promise<void> => {
       text: data?.message
         || (revisi
           ? t('common.revision.successFallback')
-          : t(`otherPayment.detail.${jalur}.success`)),
+          : t(`other_payment.detail.${jalur}.success`)),
     })
 
     dialogKeputusan.value = false
@@ -1237,7 +1404,7 @@ const jalankanKeputusan = async (catatan: string | null): Promise<void> => {
         error,
         revisi
           ? t('common.revision.failedFallback')
-          : t(`otherPayment.detail.${jalur}.failed`),
+          : t(`other_payment.detail.${jalur}.failed`),
       ),
     })
   }
@@ -1553,8 +1720,8 @@ onMounted(async () => {
                 hide-details
                 prepend-inner-icon="tabler-search"
                 :label="t('other_payment.list.search')"
-                @keyup.enter="terapkanFilter"
-                @click:clear="terapkanFilter"
+                @keyup.enter="cariSekarang"
+                @click:clear="cariSekarang"
               />
             </VCol>
 
@@ -1724,6 +1891,23 @@ onMounted(async () => {
             {{ t('other_payment.list.addButton') }}
           </VBtn>
 
+          <!--
+            Tombol mengikuti izin export tersendiri. Isi berkasnya selalu sama
+            dengan daftar yang sedang tampil, termasuk penyaringnya.
+          -->
+          <VBtn
+            v-if="canExport"
+            color="success"
+            variant="tonal"
+            prepend-icon="tabler-file-spreadsheet"
+            class="text-none"
+            :loading="sedangExport"
+            :disabled="sedangExport"
+            @click="exportExcel"
+          >
+            {{ t('other_payment.list.export.button') }}
+          </VBtn>
+
           <VSpacer />
 
           <ListRefreshStamp
@@ -1735,44 +1919,56 @@ onMounted(async () => {
 
         <VDivider />
 
-        <VProgressLinear
-          v-if="loading"
-          indeterminate
-          color="primary"
-        />
+        <!--
+          Tempat bilah pemuatan selalu disediakan, ada atau tidak ada bilahnya:
+          kalau tidak, tabel melompat 4px setiap kali daftar disegarkan.
+        -->
+        <div class="op-bilah-muat">
+          <VProgressLinear
+            v-if="loading"
+            indeterminate
+            color="primary"
+            height="4"
+          />
+        </div>
 
-        <VTable class="text-no-wrap">
+        <!--
+          Enam kolom berlebar tetap (table-layout: fixed), dan setiap sel
+          paling banyak dua baris: isi utama + satu keterangan. Hasilnya
+          setiap baris sama tinggi dan lebar kolom tidak berubah dari satu
+          halaman ke halaman berikutnya. Teks yang terlalu panjang dipotong
+          elipsis; isi lengkapnya ada di title dan di dialog detail.
+
+          Yang dulu berdiri sebagai kolom sendiri kini menumpang:
+          tanggal di bawah nomor, jenis dokumen di bawah nomor sumber,
+          department di bawah cabang.
+
+          Tidak ada kolom Aksi: tindakannya menempel pada nomor Other Payment,
+          sama seperti daftar FPU dan Claim.
+        -->
+        <VTable class="op-tabel">
+          <colgroup>
+            <col class="op-kol-no">
+            <col class="op-kol-nomor">
+            <col class="op-kol-sumber">
+            <col class="op-kol-cabang">
+            <col class="op-kol-total">
+            <col class="op-kol-status">
+          </colgroup>
+
           <thead>
-            <!--
-              Kolomnya berhenti di status, dan tidak ada kolom Aksi
-              tersendiri: tindakannya menempel pada nomor Other Payment, sama seperti
-              daftar FPU dan Claim. Satu kolom selebar satu tombol di ujung
-              kanan hanya menggeser tabel menjauh tanpa menambah apa pun.
-            -->
             <tr>
-              <th
-                scope="col"
-                style="inline-size: 4rem;"
-              >
+              <th scope="col">
                 {{ t('other_payment.list.columns.no') }}
               </th>
               <th scope="col">
                 {{ t('other_payment.list.columns.number') }}
               </th>
               <th scope="col">
-                {{ t('other_payment.list.columns.date') }}
-              </th>
-              <th scope="col">
-                {{ t('other_payment.list.columns.documentType') }}
-              </th>
-              <th scope="col">
                 {{ t('other_payment.list.columns.sourceNumber') }}
               </th>
               <th scope="col">
                 {{ t('other_payment.list.columns.branch') }}
-              </th>
-              <th scope="col">
-                {{ t('other_payment.list.columns.department') }}
               </th>
               <th
                 scope="col"
@@ -1787,9 +1983,12 @@ onMounted(async () => {
           </thead>
 
           <tbody>
-            <tr v-if="!loading && rows.length === 0">
+            <tr
+              v-if="!loading && rows.length === 0"
+              class="op-baris-kosong"
+            >
               <td
-                colspan="9"
+                colspan="6"
                 class="text-center py-10 text-medium-emphasis"
               >
                 {{ adaPenyaringAktif ? t('other_payment.list.emptyFiltered') : t('other_payment.list.empty') }}
@@ -1815,7 +2014,7 @@ onMounted(async () => {
                 1 lagi di tiap halaman: baris ke-26 harus tetap bernomor 26
                 supaya bisa disebut saat dibicarakan dengan orang lain.
               -->
-              <td class="text-medium-emphasis">
+              <td class="op-sel-no text-medium-emphasis">
                 {{ ((currentPage - 1) * rowPerPage) + Number(index) + 1 }}
               </td>
 
@@ -1825,17 +2024,18 @@ onMounted(async () => {
                 membuka daftar kosong lebih membingungkan daripada nomor
                 yang memang diam.
               -->
-              <td class="font-weight-medium">
+              <td class="op-sel-nomor font-weight-medium">
                 <VMenu
                   v-if="adaAksi(row)"
                   location="bottom start"
                 >
                   <template #activator="{ props }">
-                    <div
+                    <button
                       v-bind="props"
-                      class="other-payment-number-action d-inline-flex align-center gap-1 text-primary"
+                      type="button"
+                      class="other-payment-number-action op-nomor d-inline-flex align-center gap-1 text-primary"
                     >
-                      <span>{{ row.other_payment_number || t('other_payment.list.notNumbered') }}</span>
+                      <TruncatedText :text="row.other_payment_number || t('other_payment.list.notNumbered')" />
 
                       <VIcon
                         icon="tabler-chevron-down"
@@ -1862,7 +2062,7 @@ onMounted(async () => {
 
                         {{ t('other_payment.list.notInAccurate') }}
                       </VTooltip>
-                    </div>
+                    </button>
                   </template>
 
                   <VList>
@@ -1958,9 +2158,10 @@ onMounted(async () => {
                       |
                       Ketiganya memakai can_* dari server, bukan status
                       barisnya: "IN PROGRESS" tidak berarti menunggu orang
-                      yang kebetulan membuka daftar ini. Tanpa jawaban
-                      server, setiap pemegang izin otherPayment.approve akan ditawari
-                      Setujui pada setiap voucher berjalan, termasuk yang
+                      yang kebetulan membuka daftar ini. Penentunya rantai
+                      approval; izin other_payment.approve sudah dihapus
+                      17 Desember 2026. Tanpa jawaban server, Setujui akan
+                      ditawarkan pada setiap voucher berjalan, termasuk yang
                       tahapannya masih menunggu orang lain.
                     -->
                     <VListItem
@@ -2027,31 +2228,55 @@ onMounted(async () => {
                     </VListItem>
 
                     <!--
-                      Hapus dipisah garis dan diberi warna merah: ia satu-
-                      satunya entri di sini yang tidak bisa dibatalkan, dan
-                      ia menghapus dokumennya di Accurate juga.
+                      Batalkan: satu-satunya jalan keluar voucher yang sudah
+                      disetujui penuh lalu ternyata keliru. Penjaganya BUKAN
+                      rantai approval melainkan izin + status APPROVED, jadi
+                      ia tidak pernah berdampingan dengan Setujui/Tolak pada
+                      baris yang sama.
                     -->
-                    <template v-if="bolehDihapus(row)">
-                      <VDivider class="my-1" />
+                    <VListItem
+                      v-if="row.can_cancel"
+                      href="javascript:void(0)"
+                      :disabled="memproses"
+                      @click="batalkan(row)"
+                    >
+                      <template #prepend>
+                        <VIcon
+                          icon="tabler-ban"
+                          :size="20"
+                          class="me-3 text-error"
+                        />
+                      </template>
 
-                      <VListItem
-                        href="javascript:void(0)"
-                        :disabled="menghapus"
-                        @click="hapus(row)"
-                      >
-                        <template #prepend>
-                          <VIcon
-                            icon="tabler-trash"
-                            :size="20"
-                            class="me-3 text-error"
-                          />
-                        </template>
+                      <VListItemTitle class="text-error">
+                        {{ t('other_payment.list.menu.cancel') }}
+                      </VListItemTitle>
+                    </VListItem>
 
-                        <VListItemTitle class="text-error">
-                          {{ t('other_payment.list.menu.delete') }}
-                        </VListItemTitle>
-                      </VListItem>
-                    </template>
+                    <!--
+                      Hapus diberi warna merah: ia satu-satunya entri di sini
+                      yang tidak bisa dibatalkan, dan ia menghapus dokumennya
+                      di Accurate juga. Tidak ada garis pemisah -- bentuk
+                      menunya mengikuti modul lain.
+                    -->
+                    <VListItem
+                      v-if="bolehDihapus(row)"
+                      href="javascript:void(0)"
+                      :disabled="menghapus"
+                      @click="hapus(row)"
+                    >
+                      <template #prepend>
+                        <VIcon
+                          icon="tabler-trash"
+                          :size="20"
+                          class="me-3 text-error"
+                        />
+                      </template>
+
+                      <VListItemTitle class="text-error">
+                        {{ t('other_payment.list.menu.delete') }}
+                      </VListItemTitle>
+                    </VListItem>
                   </VList>
                 </VMenu>
 
@@ -2061,8 +2286,11 @@ onMounted(async () => {
                   pembukuan.
                 -->
                 <template v-else>
-                  <span class="d-inline-flex align-center gap-1">
-                    <span v-if="row.other_payment_number">{{ row.other_payment_number }}</span>
+                  <span class="op-nomor d-inline-flex align-center gap-1">
+                    <TruncatedText
+                      v-if="row.other_payment_number"
+                      :text="row.other_payment_number"
+                    />
 
                     <span
                       v-else
@@ -2090,86 +2318,98 @@ onMounted(async () => {
                 </template>
 
                 <!--
-                  Penanda bahwa voucher ini menunggu keputusan orang yang
-                  sedang membukanya.
+                  Baris keterangan di bawah nomor: tanggal, dan penanda bahwa
+                  voucher ini menunggu keputusan orang yang sedang membukanya.
 
-                  Dipasang dari can_approve -- jawaban server yang sama yang
-                  memunculkan tombol Setujui -- supaya penanda dan tombolnya
-                  tidak mungkin berselisih.
+                  Penanda itu dulu chip di baris ketiga, yang membuat baris ini
+                  lebih tinggi dari tetangganya. Kini ia menumpang di baris
+                  keterangan; warna latar barisnya sudah lebih dulu memberi
+                  tahu. Tetap dipasang dari can_approve -- jawaban server yang
+                  sama yang memunculkan tombol Setujui.
                 -->
-                <div
-                  v-if="row.can_approve"
-                  class="mt-1"
+                <TruncatedText
+                  tag="div"
+                  class="text-caption text-medium-emphasis"
+                  :text="row.can_approve
+                    ? `${tanggal(row.date)} · ${t('other_payment.list.menu.waitingMyApprovalBadge')}`
+                    : tanggal(row.date)"
                 >
-                  <VChip
-                    size="x-small"
-                    color="warning"
-                    variant="tonal"
-                  >
-                    <VIcon
-                      icon="tabler-alert-circle"
-                      size="14"
-                      start
-                    />
-
-                    {{ t('other_payment.list.menu.waitingMyApprovalBadge') }}
-                  </VChip>
-                </div>
-              </td>
-
-              <td>{{ tanggal(row.date) }}</td>
-
-              <td>
-                <VChip
-                  v-for="jenis in (row.document_types ?? [])"
-                  :key="jenis"
-                  size="small"
-                  variant="tonal"
-                  color="info"
-                >
-                  {{ jenis }}
-                </VChip>
-
-                <span
-                  v-if="!(row.document_types ?? []).length"
-                  class="text-disabled"
-                >-</span>
+                  {{ tanggal(row.date) }}<span
+                    v-if="row.can_approve"
+                    class="text-warning font-weight-medium"
+                  > · {{ t('other_payment.list.menu.waitingMyApprovalBadge') }}</span>
+                </TruncatedText>
               </td>
 
               <!--
-                Nomor dokumennya berjajar, satu per baris.
+                Dokumen sumber: nomor pertama, sisanya diringkas "+n lainnya"
+                dengan daftar lengkap di tooltip (satu nomor per baris, bukan
+                dirangkai koma -- nomor dokumen sudah memuat garis miring).
+                Jenis dokumennya turun jadi keterangan di bawahnya.
 
-                Bukan dirangkai dengan koma: nomor dokumen sudah memuat garis
-                miring, dan dua nomor yang dirangkai pada satu baris terbaca
-                sebagai satu nomor panjang yang keliru.
+                Sebelumnya setiap nomor mendapat barisnya sendiri, sehingga
+                voucher dengan lima sumber setinggi lima baris.
               -->
-              <td>
-                <div
-                  v-if="(row.source_numbers ?? []).length"
-                  class="d-flex flex-column"
-                >
+              <td class="op-sel-sumber">
+                <div class="d-flex align-center gap-1">
+                  <TruncatedText
+                    v-if="(row.source_numbers ?? []).length"
+                    :text="(row.source_numbers ?? [])[0]"
+                  />
+
                   <span
-                    v-for="nomor in row.source_numbers"
-                    :key="nomor"
-                  >{{ nomor }}</span>
+                    v-else
+                    class="text-disabled"
+                  >-</span>
+
+                  <VTooltip
+                    v-if="(row.source_numbers ?? []).length > 1"
+                    location="top"
+                  >
+                    <template #activator="{ props: tip }">
+                      <span
+                        v-bind="tip"
+                        tabindex="0"
+                        class="op-lainnya text-caption text-primary"
+                      >{{ t('other_payment.list.moreSources', { n: (row.source_numbers ?? []).length - 1 }) }}</span>
+                    </template>
+
+                    <div
+                      v-for="nomor in row.source_numbers"
+                      :key="nomor"
+                    >
+                      {{ nomor }}
+                    </div>
+                  </VTooltip>
                 </div>
 
-                <span
-                  v-else
-                  class="text-disabled"
-                >-</span>
+                <TruncatedText
+                  tag="div"
+                  class="text-caption text-medium-emphasis"
+                  :text="(row.document_type_labels ?? []).join(' · ') || '-'"
+                />
               </td>
 
-              <td>{{ row.branch ?? '-' }}</td>
+              <!-- Cabang, dengan department sebagai keterangannya. -->
+              <td class="op-sel-cabang">
+                <TruncatedText
+                  tag="div"
+                  :text="row.branch ?? '-'"
+                />
 
-              <td>{{ row.department ?? '-' }}</td>
+                <TruncatedText
+                  tag="div"
+                  class="text-caption text-medium-emphasis"
+                  :text="row.department ?? '-'"
+                />
+              </td>
 
-              <td class="text-end font-weight-medium">
+              <td class="op-sel-total text-end font-weight-medium">
                 {{ rupiah(row.total_amount) }}
               </td>
 
-              <td>
-                <div class="d-flex align-center flex-wrap gap-1">
+              <td class="op-sel-status">
+                <div class="d-flex align-center gap-1">
                   <VChip
                     size="small"
                     variant="tonal"
@@ -2724,7 +2964,7 @@ onMounted(async () => {
                       <div class="other-payment-detail__grid">
                         <div
                           v-for="kolom in ringkasanDokumen(dok.detail)"
-                          :key="kolom.label"
+                          :key="kolom.key"
                           class="other-payment-detail__cell"
                         >
                           <div class="other-payment-detail__label">
@@ -2855,7 +3095,7 @@ onMounted(async () => {
                         <th style="inline-size: 110px;">
                           {{ t('other_payment.create.items.columns.date') }}
                         </th>
-                        <th style="min-inline-size: 180px;">
+                        <th style="min-inline-size: 240px;">
                           {{ t('other_payment.create.items.columns.description') }}
                         </th>
                         <th style="min-inline-size: 130px;">
@@ -2903,95 +3143,139 @@ onMounted(async () => {
                     </thead>
 
                     <tbody>
-                      <tr
-                        v-for="item in kelompok.items"
+                      <template
+                        v-for="(item, urutanItem) in kelompok.items"
                         :key="`${kelompok.public_id}-${item.no}`"
                       >
-                        <td class="text-medium-emphasis">
-                          {{ item.no }}
-                        </td>
-
-                        <td class="text-no-wrap">
-                          {{ tanggal(item.date) }}
-                        </td>
-
-                        <td>{{ isiAtauStrip(item.description) }}</td>
-
-                        <td>{{ isiAtauStrip(item.category) }}</td>
-
-                        <td
-                          v-if="adaKolomQty"
-                          class="text-end text-no-wrap"
-                        >
-                          {{ item.qty === null ? strip : angka(item.qty) }}
-                        </td>
-
-                        <td
-                          v-if="adaKolomQty"
-                          class="text-end text-no-wrap"
-                        >
-                          {{ item.unit_price === null ? strip : rupiah(item.unit_price) }}
-                        </td>
-
-                        <td class="text-end text-no-wrap font-weight-medium">
-                          {{ rupiah(item.amount) }}
-                        </td>
-
                         <!--
-                          Baris tanpa akun ditandai, bukan dibiarkan kosong.
-                          Voucher yang sudah terbit semestinya tidak punya
-                          baris seperti itu -- kalau toh muncul, ia harus
-                          kelihatan.
+                          Kepala kelompok: satu claim, lalu item-itemnya di bawahnya.
+
+                          Petty cash memecah rinciannya sampai ke item claim supaya tiap
+                          item bisa dibebankan ke akun Accurate-nya sendiri. Tanpa kepala
+                          ini nomor claimnya harus ikut ditulis pada setiap uraian baris --
+                          kolom Keterangan jadi melebar oleh nomor yang berulang, dan yang
+                          membacanya tetap harus mencocokkan sendiri baris mana milik claim
+                          mana.
+
+                          Dokumen yang barisnya tidak berkelompok (FPU, Claim) mengirim
+                          group_key null, jadi baris ini tidak pernah tergambar di sana.
                         -->
-                        <td>
-                          <span v-if="akunPerBaris[kunciItem(kelompok.public_id, item.no)]">
-                            {{ akunPerBaris[kunciItem(kelompok.public_id, item.no)] }}
-                          </span>
+                        <tr
+                          v-if="item.group_key !== null && item.group_key !== (kelompok.items[urutanItem - 1]?.group_key ?? null)"
+                          class="other-payment-item-group"
+                        >
+                          <td :colspan="jumlahKolomItem">
+                            <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                              <div class="d-flex align-center flex-wrap gap-2 min-width-0">
+                                <VIcon
+                                  icon="tabler-file-text"
+                                  size="14"
+                                  class="text-medium-emphasis"
+                                />
 
-                          <VChip
-                            v-else
-                            size="x-small"
-                            variant="tonal"
-                            color="warning"
-                          >
-                            {{ t('other_payment.detail.noAccount') }}
-                          </VChip>
-                        </td>
+                                <span class="font-weight-medium">{{ item.group_number || '-' }}</span>
 
-                        <td>
-                          <div
-                            v-if="(item.attachments || []).length"
-                            class="d-flex flex-column gap-1"
-                          >
-                            <a
-                              v-for="berkas in item.attachments"
-                              :key="`lampiran-${kelompok.public_id}-${item.no}-${berkas.id}`"
-                              class="other-payment-detail__file"
-                              :href="berkas.url || undefined"
-                              target="_blank"
-                              rel="noopener noreferrer"
-                            >
-                              <VIcon
-                                :icon="ikonLampiran(berkas.mime_type)"
-                                size="16"
-                                color="primary"
-                              />
+                                <span
+                                  v-if="item.group_subject"
+                                  class="text-medium-emphasis"
+                                >{{ item.group_subject }}</span>
+                              </div>
 
                               <span
-                                class="other-payment-detail__file-name"
-                                :title="berkas.original_filename || berkas.filename || ''"
-                              >
-                                {{ berkas.original_filename || berkas.filename }}
-                              </span>
-                            </a>
-                          </div>
+                                v-if="item.group_amount !== null"
+                                class="font-weight-medium text-no-wrap"
+                              >{{ rupiah(item.group_amount) }}</span>
+                            </div>
+                          </td>
+                        </tr>
 
-                          <span
-                            v-else
-                            class="text-disabled"
-                          >{{ strip }}</span>
-                        </td>
-                      </tr>
+                        <tr>
+                          <td class="text-medium-emphasis">
+                            {{ item.no }}
+                          </td>
+
+                          <td class="text-no-wrap">
+                            {{ tanggal(item.date) }}
+                          </td>
+
+                          <td>{{ isiAtauStrip(item.description) }}</td>
+
+                          <td>{{ isiAtauStrip(item.category) }}</td>
+
+                          <td
+                            v-if="adaKolomQty"
+                            class="text-end text-no-wrap"
+                          >
+                            {{ item.qty === null ? strip : angka(item.qty) }}
+                          </td>
+
+                          <td
+                            v-if="adaKolomQty"
+                            class="text-end text-no-wrap"
+                          >
+                            {{ item.unit_price === null ? strip : rupiah(item.unit_price) }}
+                          </td>
+
+                          <td class="text-end text-no-wrap font-weight-medium">
+                            {{ rupiah(item.amount) }}
+                          </td>
+
+                          <!--
+                            Baris tanpa akun ditandai, bukan dibiarkan kosong.
+                            Voucher yang sudah terbit semestinya tidak punya
+                            baris seperti itu -- kalau toh muncul, ia harus
+                            kelihatan.
+                          -->
+                          <td>
+                            <span v-if="akunPerBaris[kunciItem(kelompok.public_id, item.no)]">
+                              {{ akunPerBaris[kunciItem(kelompok.public_id, item.no)] }}
+                            </span>
+
+                            <VChip
+                              v-else
+                              size="x-small"
+                              variant="tonal"
+                              color="warning"
+                            >
+                              {{ t('other_payment.detail.noAccount') }}
+                            </VChip>
+                          </td>
+
+                          <td>
+                            <div
+                              v-if="(item.attachments || []).length"
+                              class="d-flex flex-column gap-1"
+                            >
+                              <a
+                                v-for="berkas in item.attachments"
+                                :key="`lampiran-${kelompok.public_id}-${item.no}-${berkas.id}`"
+                                class="other-payment-detail__file"
+                                :href="berkas.url || undefined"
+                                target="_blank"
+                                rel="noopener noreferrer"
+                              >
+                                <VIcon
+                                  :icon="ikonLampiran(berkas.mime_type)"
+                                  size="16"
+                                  color="primary"
+                                />
+
+                                <span
+                                  class="other-payment-detail__file-name"
+                                  :title="berkas.original_filename || berkas.filename || ''"
+                                >
+                                  {{ berkas.original_filename || berkas.filename }}
+                                </span>
+                              </a>
+                            </div>
+
+                            <span
+                              v-else
+                              class="text-disabled"
+                            >{{ strip }}</span>
+                          </td>
+                        </tr>
+                      </template>
                     </tbody>
                     <tfoot>
                       <tr class="other-payment-item-foot">
@@ -3205,6 +3489,18 @@ onMounted(async () => {
           </VBtn>
 
           <VBtn
+            v-if="detail?.can_cancel"
+            color="error"
+            variant="tonal"
+            prepend-icon="tabler-ban"
+            class="text-none"
+            :disabled="memproses"
+            @click="batalkanDetail"
+          >
+            {{ t('other_payment.list.menu.cancel') }}
+          </VBtn>
+
+          <VBtn
             v-if="detail?.can_print"
             color="primary"
             variant="tonal"
@@ -3384,9 +3680,133 @@ onMounted(async () => {
   font-size: 0.95rem;
 }
 
-/* Nomor Other Payment yang membuka menu -- penunjuknya harus memberi tahu bahwa ia bisa diklik. */
+/*
+| Nomor Other Payment yang membuka menu. Tombol asli, bukan div, supaya bisa
+| dicapai dengan Tab dan dibuka dengan Enter/Spasi; gaya bawaan tombolnya
+| dilucuti sehingga bagi pengguna tetikus rupanya tetap teks bernomor.
+*/
 .other-payment-number-action {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: 5px;
+  margin-inline: -4px;
+  background: none;
+  color: inherit;
   cursor: pointer;
+  font: inherit;
+  text-align: start;
+}
+
+.other-payment-number-action:focus-visible {
+  outline: 2px solid rgb(var(--v-theme-primary));
+  outline-offset: 1px;
+}
+
+/*
+| Tabel daftar: lebar kolom tetap, tinggi baris seragam.
+|
+| table-layout: fixed membuat lebar kolom ditentukan colgroup, bukan isi --
+| jadi kolom tidak bergeser saat pindah halaman atau saat satu baris berisi
+| nomor yang panjang. Setiap sel paling banyak dua baris (isi + keterangan),
+| keduanya tidak membungkus; yang terlalu panjang dipotong elipsis.
+*/
+.op-bilah-muat {
+  block-size: 4px;
+}
+
+.op-tabel :deep(table) {
+  table-layout: fixed;
+}
+
+.op-tabel .op-kol-no { inline-size: 3.5rem; }
+.op-tabel .op-kol-nomor { inline-size: 22%; }
+.op-tabel .op-kol-sumber { inline-size: 20%; }
+.op-tabel .op-kol-cabang { inline-size: 17%; }
+.op-tabel .op-kol-total { inline-size: 13%; }
+.op-tabel .op-kol-status { inline-size: auto; }
+
+.op-tabel.v-table > :deep(.v-table__wrapper) > table > tbody > tr > td {
+  block-size: 64px;
+  padding-block: 10px;
+  vertical-align: middle;
+}
+
+.op-tabel .op-sel-nomor,
+.op-tabel .op-sel-sumber,
+.op-tabel .op-sel-cabang,
+.op-tabel .op-sel-total,
+.op-tabel .op-sel-status {
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.op-tabel .op-nomor {
+  max-inline-size: 100%;
+}
+
+.op-tabel .op-lainnya {
+  flex: 0 0 auto;
+  cursor: help;
+}
+
+/*
+| Layar sempit (ponsel dan tablet tegak): enam kolom tidak muat, jadi
+| barisnya ditumpuk menjadi kartu.
+|
+|   No  Nomor ............ Status
+|       Dokumen sumber (selebar kartu)
+|       Cabang ............ Nilai
+|
+| Kepala tabel disembunyikan; setiap sel sudah membawa keterangannya sendiri.
+*/
+@media (max-width: 959.98px) {
+  .op-tabel thead,
+  .op-tabel colgroup {
+    display: none;
+  }
+
+  .op-tabel :deep(table) {
+    table-layout: auto;
+  }
+
+  .op-tabel.v-table > :deep(.v-table__wrapper) > table > tbody > tr {
+    display: grid;
+    align-items: start;
+    gap: 6px 12px;
+    grid-template-areas:
+      "no nomor status"
+      "no sumber sumber"
+      "no cabang total";
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    padding-block: 12px;
+    padding-inline: 16px;
+  }
+
+  .op-tabel.v-table > :deep(.v-table__wrapper) > table > tbody > tr:not(:last-child) {
+    border-block-end: thin solid rgba(var(--v-border-color), var(--v-border-opacity));
+  }
+
+  .op-tabel.v-table > :deep(.v-table__wrapper) > table > tbody > tr > td {
+    display: block;
+    padding: 0;
+    block-size: auto;
+    border-block-end: none;
+  }
+
+  .op-tabel .op-sel-no { grid-area: no; min-inline-size: 1.5rem; }
+  .op-tabel .op-sel-nomor { grid-area: nomor; min-inline-size: 0; }
+  .op-tabel .op-sel-sumber { grid-area: sumber; min-inline-size: 0; }
+  .op-tabel .op-sel-cabang { grid-area: cabang; min-inline-size: 0; }
+  .op-tabel .op-sel-total { grid-area: total; }
+
+  .op-tabel .op-sel-status {
+    grid-area: status;
+    justify-self: end;
+  }
+
+  .op-tabel.v-table > :deep(.v-table__wrapper) > table > tbody > tr.op-baris-kosong {
+    display: block;
+  }
 }
 
 /*
@@ -3614,12 +4034,46 @@ onMounted(async () => {
 }
 
 /*
+| Rata atas, bukan rata tengah.
+|
+| Begitu satu sel memuat dua baris atau lebih, sel tetangganya yang hanya
+| berisi satu angka melayang di tengah dan tidak lagi sejajar dengan awal
+| uraiannya. Yang menelusuri satu baris ke kanan kehilangan garis bacanya.
+*/
+.other-payment-detail__table :deep(tbody td) {
+  line-height: 1.45;
+  padding-block: 12px;
+  vertical-align: top;
+}
+
+/*
 | Garis selang-seling. Tabel rincian bisa panjang, dan mata yang menelusuri
 | satu baris ke kanan mudah tergelincir ke baris di bawahnya -- terutama
 | pada kolom nominal yang semuanya berbentuk serupa.
 */
 .other-payment-detail__table :deep(tbody tr:nth-child(even)) {
   background: rgba(var(--v-theme-on-surface), 2%);
+}
+
+/*
+| Kepala kelompok: satu claim, lalu item-itemnya.
+|
+| Latarnya lebih pekat daripada garis selang-seling dan garis atasnya tegas,
+| supaya ia terbaca sebagai PEMBATAS antar claim -- bukan sebagai baris
+| rincian yang kebetulan isinya lain. Tanpa itu, pada tabel yang panjang
+| orang akan mengira ia salah satu item juga.
+*/
+.other-payment-detail__table :deep(tbody tr.other-payment-item-group td) {
+  background: rgba(var(--v-theme-on-surface), 6%);
+  border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  font-size: 0.8rem;
+  padding-block: 8px;
+  vertical-align: middle;
+}
+
+/* Claim pertama tidak perlu garis pemisah -- di atasnya sudah kepala tabel. */
+.other-payment-detail__table :deep(tbody tr.other-payment-item-group:first-child td) {
+  border-block-start: 0;
 }
 
 /* Bukti yang menempel pada satu baris rincian. */

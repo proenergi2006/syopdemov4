@@ -106,7 +106,7 @@
             "attachmentTitle": "Cetak dokumen",
             "attachmentCount": "Dokumen ini punya {count} lampiran.",
             "attachmentInclude": "Gabungkan lampiran ke dalam satu PDF",
-            "attachmentPdfNotice": "Lampiran berupa gambar akan dimasukkan ke halaman berikutnya, dua per halaman. Lampiran yang sudah berformat PDF tidak bisa digabung — namanya tetap didaftarkan pada halaman terakhir agar bisa dibuka terpisah.",
+            "attachmentPdfNotice": "Lampiran berupa gambar ditambahkan di halaman-halaman berikutnya, dua gambar per halaman. Lampiran berformat PDF tidak bisa digabung, tetapi namanya dicantumkan di halaman terakhir supaya bisa dibuka terpisah.",
             "attachmentConfirm": "Cetak",
             "combineTripInclude": "Satukan dengan dokumen Perjalanan Dinas",
             "combineTripNotice": "Perjalanan Dinas akan dicetak menyusul di belakang dokumen ini, berikut berkas pemesanan GA bila lampiran ikut digabung.",
@@ -243,6 +243,16 @@
             "successFallback": "Penerimaan berkas berhasil dibatalkan.",
             "failedFallback": "Penerimaan berkas gagal dibatalkan."
         },
+        "financeReturn": {
+            "menu": "Kembalikan untuk Revisi",
+            "title": "Kembalikan Realisasi ini ke pemohon?",
+            "warning": "Dokumen kembali ke tangan pemohon untuk diperbaiki. Pengajuan ulangnya langsung kembali ke meja Finance tanpa melewati approval lagi, jadi Anda yang akan menerimanya kembali. Berkas yang sudah diterima ikut ditarik beserta jadwal pembayarannya.",
+            "reason": "Alasan Pengembalian",
+            "reasonHint": "Dibaca pemohon. Sebutkan bagian mana yang perlu diperbaiki.",
+            "confirm": "Ya, Kembalikan",
+            "confirmTitle": "Kembalikan untuk revisi?",
+            "confirmText": "Realisasi {nomor} akan kembali ke pemohon untuk diperbaiki."
+        },
         "action": {
             "verify": "Teruskan ke pembayaran"
         },
@@ -256,7 +266,7 @@
         },
         "rejectReturn": {
             "dialogTitle": "Tolak pernyataan pengembalian {number}",
-            "dialogSubtitle": "Dokumennya akan kembali ke pemohon supaya ia bisa menyatakan ulang. Sebutkan apa yang tidak sesuai -- nominalnya, rekening tujuannya, atau buktinya.",
+            "dialogSubtitle": "Dokumennya akan kembali ke pemohon supaya ia bisa menyatakan ulang. Sebutkan apa yang tidak sesuai: nominalnya, rekening tujuannya, atau buktinya.",
             "reasonLabel": "Alasan penolakan",
             "reasonPlaceholder": "Contoh: dana belum masuk ke rekening perusahaan per hari ini",
             "confirmButton": "Tolak Pernyataan",
@@ -368,7 +378,7 @@
             "completeItemRow": "Lengkapi rincian pada baris {number}.",
             "itemDateRequired": "Tanggal pada baris {number} wajib diisi.",
             "itemAttachmentRequired": "Bukti pada baris {number} wajib diisi minimal satu berkas.",
-            "cancelledReasonRequired": "Baris {number} bernilai nol. Tuliskan alasannya -- pengeluaran yang tidak jadi tetap perlu keterangan.",
+            "cancelledReasonRequired": "Baris {number} bernilai nol. Tuliskan alasan pengeluarannya tidak jadi.",
             "invalidFileTitle": "File Tidak Valid",
             "invalidFileType": "\"{name}\" bukan file PDF/JPG/JPEG/PNG.",
             "invalidFileSize": "\"{name}\" lebih dari 3MB.",
@@ -381,7 +391,7 @@
             "cancelConfirmText": "Data yang sudah diisi akan hilang.",
             "saveFailed": "Realisasi FPU gagal disimpan.",
             "itemTransactionCategoryRequired": "Baris {number}: keterangan transaksinya belum dipilih.",
-            "categoryWithoutItem": "Keterangan transaksi {categories} belum punya satu pun baris. Tambahkan barisnya -- tiap keterangan transaksi pada FPU wajib dijawab minimal satu item."
+            "categoryWithoutItem": "Keterangan transaksi {categories} belum punya satu pun baris. Tambahkan barisnya, karena setiap keterangan transaksi di FPU wajib punya minimal satu item."
         },
         "itemDialog": {
             "title": "Rincian Realisasi",

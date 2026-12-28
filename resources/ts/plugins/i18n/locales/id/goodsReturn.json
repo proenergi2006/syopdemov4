@@ -261,7 +261,7 @@
       "actions": "Actions"
     },
     "toast": {
-      "loadingText": "Loading...",
+      "loadingText": "Memuat...",
       "reloadData": "Reload Data",
       "invalidDateRangeTitle": "Tanggal Tidak Valid",
       "invalidStartDateText": "Tanggal awal tidak boleh lebih besar dari tanggal akhir.",
@@ -282,7 +282,7 @@
       "postNotAllowedTitle": "Tidak dapat diposting",
       "postNotAllowedText": "Goods Return hanya dapat diposting jika status masih DRAFT.",
       "postConfirmTitle": "Posting Goods Return?",
-      "postConfirmText": "Apakah Anda yakin ingin posting Goods Return \"{nomor}\"? Setelah diposting, qty received PO akan dikurangi dan dokumen tidak dapat diedit.",
+      "postConfirmText": "Apakah Anda yakin ingin posting Goods Return \"{nomor}\"? Setelah diposting, qty terima di PO akan dikurangi dan dokumen ini tidak bisa diubah lagi.",
       "postConfirmButton": "Ya, Posting",
       "postLoading": "Posting Goods Return...",
       "postSuccessFallback": "Goods Return \"{nomor}\" berhasil diposting.",

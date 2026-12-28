@@ -143,10 +143,6 @@ const STATUS_COLORS: Record<string, string> = {
 
 const statusColor = (status: string): string => STATUS_COLORS[status] ?? 'info'
 
-/* Warna kepala kartu mengikuti keadaan dokumennya. */
-const detailAccent = computed<string>(() =>
-  props.trip ? statusColor(props.trip.status) : 'info')
-
 /**
  * Rundown dikelompokkan per hari.
  *
@@ -285,10 +281,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
 <template>
   <VCard v-if="trip">
     <!-- KEPALA: nomor, keadaan, dan lama perjalanan sekaligus -->
-    <div
-      class="bt-detail__header"
-      :class="[`bt-detail__header--${detailAccent}`]"
-    >
+    <div class="bt-detail__header">
       <div class="d-flex align-center justify-space-between gap-3">
         <div class="bt-detail__eyebrow">
           <VIcon
@@ -317,7 +310,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
           <div class="d-flex align-center flex-wrap gap-2 mt-2">
             <VChip
               size="small"
-              variant="flat"
+              variant="tonal"
               :color="statusColor(trip.status)"
             >
               {{ t(`businessTrip.status.${trip.status}`) }}
@@ -909,33 +902,16 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
 /*
  * Rincian perdin.
  *
- * Kosakata visualnya ditiru dari rincian FPU -- kepala berwarna status,
- * eyebrow huruf kecil, dan satu kotak angka di kanan -- supaya kedua modul
- * terasa satu aplikasi, bukan dua yang kebetulan bertetangga.
+ * Kosakata visualnya ditiru dari rincian FPU -- eyebrow huruf kecil dan
+ * satu kotak angka di kanan -- supaya kedua modul terasa satu aplikasi.
+ *
+ * Kepala dulu bergradien warna status dan chip statusnya pekat (flat); kini
+ * kepala polos dan chip tonal, setenang dialog detail PR/PO/GR/Return
+ * (16 Des 2026). Status cukup dikabarkan sekali, oleh chip-nya.
  */
 .bt-detail__header {
   padding-block: 1.25rem;
   padding-inline: 1.5rem;
-}
-
-.bt-detail__header--success {
-  background: linear-gradient(135deg, rgba(var(--v-theme-success), 0.14), transparent 70%);
-}
-
-.bt-detail__header--warning {
-  background: linear-gradient(135deg, rgba(var(--v-theme-warning), 0.14), transparent 70%);
-}
-
-.bt-detail__header--error {
-  background: linear-gradient(135deg, rgba(var(--v-theme-error), 0.14), transparent 70%);
-}
-
-.bt-detail__header--info {
-  background: linear-gradient(135deg, rgba(var(--v-theme-info), 0.14), transparent 70%);
-}
-
-.bt-detail__header--secondary {
-  background: linear-gradient(135deg, rgba(var(--v-theme-secondary), 0.12), transparent 70%);
 }
 
 .bt-detail__eyebrow {
@@ -956,9 +932,8 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
 }
 
 .bt-detail__tile {
-  border-radius: 10px;
-  background: rgb(var(--v-theme-surface));
-  box-shadow: 0 2px 8px rgba(var(--v-theme-on-surface), 0.08);
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
   padding-block: 0.5rem;
   padding-inline: 1rem;
   text-align: end;
@@ -972,7 +947,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
 }
 
 .bt-detail__tile-value {
-  color: rgb(var(--v-theme-primary));
+  color: rgba(var(--v-theme-on-surface), var(--v-high-emphasis-opacity));
   font-size: 1.25rem;
   font-weight: 700;
   line-height: 1.3;
@@ -995,7 +970,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
 .bt-book {
   display: flex;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
+  border-radius: 6px;
   gap: 0.875rem;
   margin-block-end: 0.625rem;
   padding-block: 0.75rem;
@@ -1075,7 +1050,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
   display: flex;
   align-items: center;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
+  border-radius: 6px;
   gap: 0.875rem;
   padding-block: 0.75rem;
   padding-inline: 1rem;
@@ -1096,8 +1071,7 @@ const arrangementPeriod = (baris: ArrangementRow): string => {
   align-items: center;
   justify-content: space-between;
   border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
-  border-radius: 10px;
-  background: rgba(var(--v-theme-primary), 0.03);
+  border-radius: 6px;
   gap: 1rem;
   padding-block: 0.875rem;
   padding-inline: 1.125rem;

@@ -153,7 +153,7 @@
             "approved": "Approved",
             "pending": "Awaiting approval",
             "locked": "Not selectable: this trip is not approved yet, or is already taken by another document.",
-            "waitingStep": "Locked — awaiting approval at step {step}: {who}",
+            "waitingStep": "Locked, awaiting approval at step {step}: {who}",
             "someone": "the next approver"
         }
     },
@@ -166,6 +166,30 @@
             "notesLabel": "Notes (optional)",
             "notesPlaceholder": "Add an approval note if needed",
             "successFallback": "Claim approved successfully."
+        },
+        "bulk": {
+            "clearButton": "Clear Selection",
+            "partialTitle": "Some documents failed",
+            "RECEIVE": {
+                "selectedLabel": "{count} claims selected",
+                "actionButton": "Receive Selected",
+                "confirmTitle": "Receive the selected claims?",
+                "confirmText": "{count} claims will be marked as received at once.",
+                "confirmButton": "Yes, receive all",
+                "loadingTitle": "Receiving {count} claims...",
+                "successFallback": "The selected claims were marked as received.",
+                "failedFallback": "Failed to receive the selected claims."
+            },
+            "PAY": {
+                "confirmTitle": "Pay the selected claims?",
+                "confirmText": "{count} claims will be marked as paid at once. This cannot be undone.",
+                "confirmButton": "Yes, pay all",
+                "loadingTitle": "Paying {count} claims...",
+                "selectedLabel": "{count} claims selected",
+                "actionButton": "Pay Selected",
+                "successFallback": "The selected claims were paid.",
+                "failedFallback": "Failed to pay the selected claims."
+            }
         },
         "cancel": {
             "confirmButton": "Cancel Claim",
@@ -202,21 +226,44 @@
         },
         "filtersSubtitle": "Narrow down the claim list to what you need.",
         "filtersTitle": "Claim Filters",
+        "financeReject": {
+            "confirmButton": "Reject Claim",
+            "confirmText": "Claim {number} will be rejected and cannot proceed to payment.",
+            "confirmTitle": "Reject this claim?",
+            "dialogSubtitle": "A claim rejected at the finance stage cannot proceed to payment. The requester will be notified along with the reason.",
+            "dialogTitle": "Reject Claim",
+            "failedFallback": "Failed to reject the claim.",
+            "notesLabel": "Rejection reason",
+            "notesPlaceholder": "Explain why it is rejected",
+            "notesRequired": "The rejection reason is required.",
+            "successFallback": "Claim rejected successfully."
+        },
         "menu": {
             "approve": "Approve",
             "cancel": "Cancel",
             "delete": "Delete",
             "edit": "Edit",
+            "financeReject": "Reject (Finance)",
             "notPaidBadge": "Awaiting Reimbursement",
+            "notReceivedBadge": "Awaiting Receipt",
             "pay": "Mark as Reimbursed",
             "pettyCashOnlyBadge": "Via Petty Cash",
             "print": "Print PDF",
+            "receive": "Receive",
             "reject": "Reject",
             "submit": "Submit",
             "viewDetail": "View Detail",
-            "waitingMyApprovalBadge": "Awaiting your approval",
-            "receive": "Receive",
-            "notReceivedBadge": "Awaiting Receipt"
+            "waitingMyApprovalBadge": "Awaiting your approval"
+        },
+        "offSchedule": {
+            "dayPlural": "{count} days",
+            "daySingular": "{count} day",
+            "earlyMeta": "Scheduled for {tanggal}, still {jarak} away.",
+            "earlyTitle": "Paid ahead of schedule",
+            "lateMeta": "Scheduled for {tanggal}, {jarak} late.",
+            "lateTitle": "Past its payment schedule",
+            "noteLabel": "Note (optional)",
+            "placeholder": "May be left blank. For example, why it was brought forward or delayed."
         },
         "onlyMyApproval": "Only those awaiting my approval",
         "pay": {
@@ -235,11 +282,18 @@
             "attachmentTitle": "Print document",
             "attachmentCount": "This document has {count} attachment(s).",
             "attachmentInclude": "Merge attachments into a single PDF",
-            "attachmentPdfNotice": "Image attachments are added on the following pages, two per page. Attachments that are already PDFs cannot be merged — their names are still listed on the last page so they can be opened separately.",
+            "attachmentPdfNotice": "Image attachments are added on the following pages, two per page. Attachments that are already PDFs cannot be merged, but their names are listed on the last page so they can be opened separately.",
             "attachmentConfirm": "Print",
             "combineTripInclude": "Combine with the business trip document",
             "combineTripNotice": "The business trip will be printed after this document, along with the GA booking files if attachments are combined.",
             "combineTripUnavailable": "This document is not linked to a business trip, or the trip is not fully approved yet."
+        },
+        "receive": {
+            "confirmTitle": "Receive this claim?",
+            "confirmText": "Claim {nomor} will be marked as received. Only then can it be reimbursed.",
+            "confirmButton": "Mark as Received",
+            "successFallback": "The claim was marked as received.",
+            "failedFallback": "Failed to receive the claim."
         },
         "reject": {
             "confirmButton": "Reject",
@@ -250,6 +304,23 @@
             "notesPlaceholder": "Explain why this is rejected",
             "notesRequired": "The rejection reason is required.",
             "successFallback": "Claim rejected successfully."
+        },
+        "revise": {
+            "title": "Receive Claim {nomor}",
+            "subtitle": "Check the line items. If an amount needs correcting, change it in the right-hand column. The amount the requester submitted is kept for comparison.",
+            "colDate": "Date",
+            "colDescription": "Description",
+            "colSubmitted": "Submitted",
+            "colRevised": "Accepted Amount",
+            "totalSubmitted": "Total submitted",
+            "totalRevised": "Total accepted",
+            "warning": "The amount has changed. The requester will be notified with the old figure, the new figure, and the reason below.",
+            "notes": "Revision Reason",
+            "notesHint": "The requester reads this. Briefly explain why the amount was corrected.",
+            "notesRequired": "A revision reason is required because an amount has changed.",
+            "invalidAmount": "The amount on the \"{name}\" line is not filled in correctly.",
+            "confirmUnchanged": "Receive Document",
+            "confirmRevised": "Receive & Revise Amount"
         },
         "signature": {
             "agreementLabel": "I agree to the use of this digital signature.",
@@ -290,64 +361,6 @@
             "submitLoading": "Submitting claim...",
             "submitSuccessFallback": "Claim submitted successfully.",
             "updatedSuccess": "Claim updated successfully."
-        },
-        "bulk": {
-            "clearButton": "Clear Selection",
-            "partialTitle": "Some documents failed",
-            "RECEIVE": {
-                "selectedLabel": "{count} claims selected",
-                "actionButton": "Receive Selected",
-                "confirmTitle": "Receive the selected claims?",
-                "confirmText": "{count} claims will be marked as received at once.",
-                "confirmButton": "Yes, receive all",
-                "loadingTitle": "Receiving {count} claims...",
-                "successFallback": "The selected claims were marked as received.",
-                "failedFallback": "Failed to receive the selected claims."
-            },
-            "PAY": {
-                "confirmTitle": "Pay the selected claims?",
-                "confirmText": "{count} claims will be marked as paid at once. This cannot be undone.",
-                "confirmButton": "Yes, pay all",
-                "loadingTitle": "Paying {count} claims...",
-                "selectedLabel": "{count} claims selected",
-                "actionButton": "Pay Selected",
-                "successFallback": "The selected claims were paid.",
-                "failedFallback": "Failed to pay the selected claims."
-            }
-        },
-        "receive": {
-            "confirmTitle": "Receive this claim?",
-            "confirmText": "Claim {nomor} will be marked as received. Only then can it be reimbursed.",
-            "confirmButton": "Mark as Received",
-            "successFallback": "The claim was marked as received.",
-            "failedFallback": "Failed to receive the claim."
-        },
-        "offSchedule": {
-            "dayPlural": "{count} days",
-            "daySingular": "{count} day",
-            "earlyMeta": "Scheduled for {tanggal}, still {jarak} away.",
-            "earlyTitle": "Paid ahead of schedule",
-            "lateMeta": "Scheduled for {tanggal}, {jarak} late.",
-            "lateTitle": "Past its payment schedule",
-            "noteLabel": "Note (optional)",
-            "placeholder": "May be left blank. For example, why it was brought forward or delayed."
-        },
-        "revise": {
-            "title": "Receive Claim {nomor}",
-            "subtitle": "Check the line items. If an amount needs correcting, change it in the right-hand column — the amount the requester submitted is kept for comparison.",
-            "colDate": "Date",
-            "colDescription": "Description",
-            "colSubmitted": "Submitted",
-            "colRevised": "Accepted Amount",
-            "totalSubmitted": "Total submitted",
-            "totalRevised": "Total accepted",
-            "warning": "The amount has changed. The requester will be notified with the old figure, the new figure, and the reason below.",
-            "notes": "Revision Reason",
-            "notesHint": "The requester reads this. Briefly explain why the amount was corrected.",
-            "notesRequired": "A revision reason is required because an amount has changed.",
-            "invalidAmount": "The amount on the \"{name}\" line is not filled in correctly.",
-            "confirmUnchanged": "Receive Document",
-            "confirmRevised": "Receive & Revise Amount"
         },
         "unreceive": {
             "menu": "Undo Receive",

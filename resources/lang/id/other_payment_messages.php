@@ -88,6 +88,24 @@ return [
     'delete_accurate_failed' => 'Dokumen ini gagal dihapus di Accurate, jadi penghapusannya dibatalkan. Other Payment-nya masih utuh. Alasan dari Accurate: :reason',
 
     /*
+    | Ditolak dan dibatalkan sama-sama MENCABUT dokumennya dari Accurate, dan
+    | kegagalan pencabutan itu membatalkan tindakannya -- dengan alasan yang
+    | sama seperti pada penghapusan di atas. Dikembalikan untuk revisi tidak
+    | ikut: dokumennya masih hidup dan akan diajukan ulang.
+    */
+    'reject_accurate_failed' => 'Dokumen ini gagal dicabut dari Accurate, jadi penolakannya dibatalkan. Other Payment-nya masih berjalan. Alasan dari Accurate: :reason',
+
+    'cancel_accurate_failed' => 'Dokumen ini gagal dicabut dari Accurate, jadi pembatalannya dibatalkan. Other Payment-nya masih berlaku. Alasan dari Accurate: :reason',
+
+    'forbidden_cancel' => 'Anda tidak memiliki akses membatalkan Other Payment.',
+
+    'cancel_not_approved' => 'Hanya Other Payment yang sudah disetujui penuh yang bisa dibatalkan.',
+
+    'cancel_reason_required' => 'Alasan pembatalan wajib diisi, minimal 3 huruf.',
+
+    'cancelled' => 'Other Payment berhasil dibatalkan, dan dokumennya sudah dicabut dari Accurate. Dokumen di dalamnya bisa dipakai voucher lain.',
+
+    /*
     | Kebalikannya, dan jauh lebih jarang: Accurate sudah menerima
     | penghapusannya tetapi baris di sini gagal dibuang.
     */
@@ -133,27 +151,27 @@ return [
     | sekali lagi karena sebabnya ada di luar kendalinya.
     |--------------------------------------------------------------------------
     */
-    'attachment_file_missing' => 'Berkasnya tidak ditemukan di penyimpanan. Unggah ulang bukti itu di dokumen sumbernya, lalu simpan Other Payment ini sekali lagi.',
+    'attachment_file_missing' => 'Berkasnya tidak ada lagi di penyimpanan, unggah ulang di dokumen sumbernya',
 
-    'attachment_unreadable' => 'Berkasnya ada tetapi tidak bisa dibaca. Unggah ulang bukti itu di dokumen sumbernya.',
+    'attachment_unreadable' => 'Berkasnya tidak bisa dibaca, unggah ulang di dokumen sumbernya',
 
-    'attachment_bad_type' => 'Jenis berkas :type tidak diterima Accurate. Yang diterima hanya :allowed.',
+    'attachment_bad_type' => 'Jenis :type tidak diterima Accurate, yang diterima hanya :allowed',
 
-    'attachment_too_big' => 'Ukurannya :size, melampaui batas Accurate :max per berkas.',
+    'attachment_too_big' => 'Ukurannya :size, lewat batas Accurate :max per berkas',
 
-    'attachment_too_many' => 'Dokumen di Accurate sudah mencapai batas maksimumnya, :max bukti.',
+    'attachment_too_many' => 'Dokumen di Accurate sudah penuh, batasnya :max bukti',
 
-    'attachment_no_answer' => 'Accurate tidak memberi jawaban yang bisa dibaca. Coba simpan sekali lagi.',
+    'attachment_no_answer' => 'Accurate tidak memberi jawaban yang bisa dibaca',
 
-    'attachment_rejected_unknown' => 'Accurate menolaknya tanpa menyebutkan alasan.',
-
-
-
-    'attachment_delete_failed' => 'gagal dihapus di Accurate -- :reason. Simpan sekali lagi untuk mencoba lagi',
+    'attachment_rejected_unknown' => 'Accurate menolaknya tanpa menyebutkan alasan',
 
 
 
-    'attachment_no_remote_id' => 'tidak bisa dihapus dari sini karena id lampirannya tidak pernah tercatat -- harus dicabut manual di Accurate',
+    'attachment_delete_failed' => 'Gagal dihapus di Accurate: :reason',
+
+
+
+    'attachment_no_remote_id' => 'Id lampirannya tidak pernah tercatat, harus dicabut manual di Accurate',
 
     /*
     | Dipakai saat vouchernya SUDAH masuk Accurate dan yang gagal hanya
@@ -161,15 +179,23 @@ return [
     | salah satunya saja membuat orangnya mengira harus mengulang semuanya,
     | atau sebaliknya mengira semuanya sudah beres.
     */
-    'attachment_partial' => ':failed dari :total bukti belum masuk Accurate. :detail Simpan sekali lagi untuk mencoba ulang yang gagal.',
+    'attachment_partial' => ':failed dari :total bukti belum masuk Accurate. :detail',
 
-    'attachment_leftover' => 'Bukti lama yang masih menempel di Accurate padahal sudah tidak dipakai voucher ini (:count). :detail',
+    'attachment_leftover' => 'Bukti lama masih menempel di Accurate padahal voucher ini sudah tidak memakainya (:count). :detail',
 
 
 
-    'attachment_detail' => ':name (:reason)',
+    'attachment_detail' => ':reason (:names)',
 
-    'attachment_and_more' => 'dan :count bukti lain.',
+    'attachment_and_more' => 'dan :count lainnya',
+
+    /*
+    | SATU kalimat penutup untuk seluruh kabar di atas, bukan satu per
+    | alasan. Setiap perbaikan berakhir di tempat yang sama -- menekan Simpan
+    | sekali lagi -- jadi mengulanginya di tiap alasan hanya memanjangkan
+    | toast sampai tidak terbaca.
+    */
+    'attachment_retry' => 'Simpan sekali lagi sesudah diperbaiki.',
 
     /*
     |--------------------------------------------------------------------------
@@ -212,6 +238,10 @@ return [
 
     'approval_reject_needs_notes' => 'Alasan penolakan wajib diisi.',
 
+    'approval_requester_needs_single_source' => 'Step ":step" menyetujui atas nama pemohon dokumen sumbernya, jadi voucher ini harus berisi tepat satu dokumen -- sekarang berisi :count. Satu persetujuan tidak boleh mencairkan uang lebih dari satu orang.',
+    'approval_requester_unknown_source' => 'Step ":step" tidak mengenali jenis dokumen sumber ":type", jadi pemohonnya tidak bisa ditentukan.',
+    'approval_requester_source_missing' => 'Step ":step" tidak menemukan dokumen sumber voucher ini, jadi pemohonnya tidak bisa ditentukan.',
+    'approval_requester_not_found' => 'Step ":step" tidak menemukan pemohon pada dokumen sumbernya. Periksa pemohon di dokumen itu, lalu ajukan ulang.',
     'approval_already_built' => 'Rantai approval Other Payment ini sudah pernah dibuat.',
 
     'approval_amount_zero' => 'Nilai Other Payment harus lebih besar dari 0 untuk bisa diajukan.',
@@ -235,6 +265,8 @@ return [
     'approval_criteria_area' => 'area :value',
     'approval_criteria_department' => 'department :value',
     'approval_criteria_category' => 'keterangan transaksi :value',
+    'sources_single_type' => 'Satu Other Payment hanya boleh merangkum satu jenis dokumen sumber. Yang terpilih sekarang: :types.',
+    'approval_criteria_source_type' => 'jenis dokumen sumber :value',
     'approval_criteria_amount' => 'nominal Rp :value',
     'approval_criteria_join' => 'dan',
 
@@ -257,4 +289,41 @@ return [
     'approval_skipped_any' => 'Dilewati karena approval mode ANY sudah dipenuhi oleh :name.',
 
     'approval_cancelled_by_reject' => 'Dibatalkan karena Other Payment ditolak.',
+    /*
+    |--------------------------------------------------------------------------
+    | Export Excel
+    |--------------------------------------------------------------------------
+    | Judul kolomnya dibaca OtherPaymentExport lewat __(), jadi nama kuncinya
+    | ikut menentukan urutan kolom di berkas -- lihat headings() di sana.
+    |--------------------------------------------------------------------------
+    */
+    'export' => [
+        'forbidden' => 'Anda tidak memiliki akses untuk export data Other Payment.',
+        'failed' => 'Export data Other Payment gagal diproses.',
+        'filename' => 'Other_Payment',
+        'sheet_title' => 'Other Payment',
+        'no_item' => '(tanpa rincian)',
+
+        'columns' => [
+            'no' => 'No',
+            'other_payment_number' => 'Nomor Other Payment',
+            'date' => 'Tanggal',
+            'branch' => 'Cabang',
+            'department' => 'Department',
+            'document_type' => 'Jenis Dokumen',
+            'source_documents' => 'Dokumen Sumber',
+            'notes' => 'Catatan',
+            'item_date' => 'Tanggal Rincian',
+            'item_description' => 'Deskripsi Rincian',
+            'item_category' => 'Kategori Rincian',
+            'item_qty' => 'Qty',
+            'item_unit_price' => 'Harga Satuan',
+            'item_amount' => 'Nominal Rincian',
+            'item_source_document' => 'Dokumen Asal Rincian',
+            'total_amount' => 'Total Voucher',
+            'status' => 'Status',
+            'accurate_number' => 'Nomor Accurate',
+            'created_by' => 'Dibuat Oleh',
+        ],
+    ],
 ];

@@ -38,6 +38,61 @@ class UserHomeAccess
      *
      * @return array{branch_id: int, department_id: int}|null
      */
+    /*
+    |--------------------------------------------------------------------------
+    | Akun ini mencakup HO atau tidak
+    |--------------------------------------------------------------------------
+    | Dipakai modul yang membedakan pekerjaan terpusat dari pekerjaan cabang:
+    | FPU dan Claim dicairkan terpusat di HO, petty cash dikerjakan ADH cabang.
+    |
+    | Memakai PettyCash::HO_BRANCH_ID, bukan angka yang ditulis ulang di sini.
+    | Pengertian "HO" sudah dipakai mesin approval FPU, Claim, dan petty cash
+    | lewat getApprovalAreaType(), dan modul yang memakai pengertian HO sendiri
+    | adalah modul yang suatu saat tidak sependapat dengan matriks approval.
+    |
+    | Akun bercakupan ALL selalu dianggap mencakup HO -- ia memang melihat
+    | seluruh cabang, termasuk HO.
+    |
+    | $izin disebut pemanggilnya: cakupan "ALL" itu milik izin tertentu, dan
+    | modul yang berbeda bertanya tentang izinnya sendiri.
+    |
+    | Diangkat ke sini dari OtherPaymentController::penggunaHo() pada 22
+    | Desember 2026, saat Petty Cash ikut menanyakannya untuk memutuskan
+    | tampilnya saringan "belum dijadikan Other Payment". Dua salinan akan
+    | berpisah jalan, dan selisihnya muncul sebagai saringan yang menawarkan
+    | pekerjaan yang tidak ada di formulirnya.
+    |--------------------------------------------------------------------------
+    */
+    public static function mencakupHo(?object $user, string $izin = 'other_payment.view'): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        $scope = strtoupper(trim((string) ($user->getPermissionScope($izin) ?? 'NONE')));
+
+        if ($scope === 'ALL') {
+            return true;
+        }
+
+        $cabang = collect([(int) ($user->cabang_id ?? 0)]);
+
+        try {
+            $penugasan = DB::table('user_access_assignments')
+                ->where('user_id', $user->id)
+                ->where('is_active', true)
+                ->pluck('branch_id')
+                ->map(fn ($id): int => (int) $id);
+
+            $cabang = $cabang->merge($penugasan);
+        } catch (\Throwable) {
+            /* Baris aksesnya belum ada: cabang bawaan akun saja sudah cukup. */
+        }
+
+        return $cabang->filter(fn (int $id): bool => $id > 0)
+            ->contains(\App\Models\PettyCash::HO_BRANCH_ID);
+    }
+
     public static function kombinasi(?object $user): ?array
     {
         if (!$user) {

@@ -162,6 +162,7 @@ class PermissionModuleController extends Controller
                         'approval_document_label' => $module->approval_document_label,
                         'approval_uses_area_matrix' => (bool) $module->approval_uses_area_matrix,
                         'approval_uses_transaction_category' => (bool) $module->approval_uses_transaction_category,
+                        'approval_uses_source_type' => (bool) $module->approval_uses_source_type,
 
                         'permissions_count' => (int) (
                             $module->permissions_count
@@ -286,6 +287,7 @@ class PermissionModuleController extends Controller
                         'approval_document_label' => $module->approval_document_label,
                         'approval_uses_area_matrix' => (bool) $module->approval_uses_area_matrix,
                         'approval_uses_transaction_category' => (bool) $module->approval_uses_transaction_category,
+                        'approval_uses_source_type' => (bool) $module->approval_uses_source_type,
                         'created_at' => $module->created_at,
                         'updated_at' => $module->updated_at,
                     ],
@@ -426,6 +428,18 @@ class PermissionModuleController extends Controller
             ],
 
             'approval_uses_transaction_category' => [
+                'nullable',
+                'boolean',
+            ],
+
+            /*
+            | Sakelar ketiga: alur dibedakan per jenis dokumen sumber.
+            | Hanya berarti bagi modul yang merangkum dokumen lain -- lihat
+            | config/approval_flow.php. Pada modul lain ia tetap boleh
+            | dinyalakan, tapi tidak memisahkan apa pun karena daftar jenis
+            | sumbernya kosong.
+            */
+            'approval_uses_source_type' => [
                 'nullable',
                 'boolean',
             ],
@@ -1018,6 +1032,18 @@ class PermissionModuleController extends Controller
             ],
 
             'approval_uses_transaction_category' => [
+                'nullable',
+                'boolean',
+            ],
+
+            /*
+            | Sakelar ketiga: alur dibedakan per jenis dokumen sumber.
+            | Hanya berarti bagi modul yang merangkum dokumen lain -- lihat
+            | config/approval_flow.php. Pada modul lain ia tetap boleh
+            | dinyalakan, tapi tidak memisahkan apa pun karena daftar jenis
+            | sumbernya kosong.
+            */
+            'approval_uses_source_type' => [
                 'nullable',
                 'boolean',
             ],
@@ -1876,6 +1902,7 @@ class PermissionModuleController extends Controller
                 'approval_document_label' => null,
                 'approval_uses_area_matrix' => false,
                 'approval_uses_transaction_category' => false,
+                'approval_uses_source_type' => false,
             ];
         }
 
@@ -1914,6 +1941,7 @@ class PermissionModuleController extends Controller
 
             'approval_uses_area_matrix' => (bool) ($validated['approval_uses_area_matrix'] ?? false),
             'approval_uses_transaction_category' => (bool) ($validated['approval_uses_transaction_category'] ?? false),
+            'approval_uses_source_type' => (bool) ($validated['approval_uses_source_type'] ?? false),
         ];
     }
 }

@@ -8,6 +8,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderItem;
 use App\Models\User;
 use App\Services\NonTrade\GoodsReceive\GoodsReceivePostingService;
+use App\Support\DocumentChainGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -66,28 +67,35 @@ class GoodsReturnCancellationService
             |--------------------------------------------------------------------------
             | Cek GR replacement
             |--------------------------------------------------------------------------
-            | Goods Return tidak boleh dibatalkan jika sudah digunakan sebagai
-            | sumber GR replacement yang masih DRAFT atau sudah POSTED.
+            | DOKUMEN TERATAS DULU -- lihat App\Support\DocumentChainGuard.
+            |
+            | Aturannya tidak berubah sejak sebelum 22 Desember 2026, hanya
+            | tempatnya: dulu dieja sebagai daftar status yang HIDUP
+            | (['DRAFT', 'POSTED']), sekarang sebagai daftar yang MATI di satu
+            | rumah bersama. Di modul ini keduanya sama persis -- goods_receives
+            | hanya mengenal DRAFT, POSTED, dan CANCELLED.
+            |
+            | Bedanya baru terasa kalau kelak ada status keempat: daftar yang
+            | hidup akan diam-diam MELOLOSKANNYA, daftar yang mati akan
+            | menahannya. Menahan adalah arah yang benar untuk salah tebak.
             |--------------------------------------------------------------------------
             */
-            $replacementGoodsReceive = GoodsReceive::query()
-                ->where(
-                    'source_goods_return_id',
-                    $goodsReturn->id,
-                )
-                ->whereIn('status', [
-                    'DRAFT',
-                    'POSTED',
-                ])
-                ->lockForUpdate()
-                ->first();
+            $replacementGoodsReceive = DocumentChainGuard::firstLive(
+                GoodsReceive::query()
+                    ->where('source_goods_return_id', $goodsReturn->id)
+                    ->lockForUpdate(),
+                'goods_receives.status',
+            );
 
             if ($replacementGoodsReceive) {
                 throw ValidationException::withMessages([
                     'goods_return' => [
-                        'Goods Return tidak dapat dibatalkan karena sudah memiliki Goods Receipt replacement '
-                            . ($replacementGoodsReceive->nomor_gr ?? '')
-                            . '.',
+                        DocumentChainGuard::message(
+                            __('document_chain.module.goods_return'),
+                            __('document_chain.module.goods_receive'),
+                            $replacementGoodsReceive,
+                            'nomor_gr',
+                        ),
                     ],
                 ]);
             }

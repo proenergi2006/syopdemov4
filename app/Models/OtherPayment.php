@@ -207,6 +207,58 @@ class OtherPayment extends Model
     }
 
     /**
+     * Jenis dokumen sumber voucher ini -- FPU, CLAIM, atau PETTY_CASH.
+     *
+     * Satu voucher hanya boleh merangkum satu jenis sumber; aturan itu
+     * ditegakkan saat simpan. Metode ini mengembalikan NULL untuk dua
+     * keadaan yang berbeda dan keduanya memang bukan jenis apa pun:
+     *
+     *   - voucher tanpa sumber sama sekali (draft yang belum diisi, atau
+     *     voucher yang seluruh sumbernya sudah dilepas karena ditolak),
+     *   - voucher lama bersumber campur, yang terbit sebelum aturan satu
+     *     jenis berlaku.
+     *
+     * Keduanya dicocokkan hanya dengan alur "berlaku semua sumber" -- lihat
+     * cariFlow() pada generator approval.
+     */
+    public function sourceDocumentType(): ?string
+    {
+        $jenis = $this->sources()
+            ->pluck('document_type')
+            ->map(fn ($kode) => strtoupper(trim((string) $kode)))
+            ->filter(fn ($kode) => $kode !== '')
+            ->unique()
+            ->values();
+
+        return $jenis->count() === 1 ? (string) $jenis->first() : null;
+    }
+
+    /**
+     * Dokumen sumber BESERTA yang sudah dilepas.
+     *
+     * Dipisahkan dari sources() dengan sengaja, sama seperti itemsDihapus():
+     * yang bernisan tidak boleh ikut terhitung, tertampil, atau terjumlah
+     * di layar mana pun.
+     *
+     * Satu-satunya yang berkepentingan adalah EXPORT. Voucher yang ditolak
+     * atau dibatalkan melepaskan seluruh sumbernya -- lihat
+     * OtherPaymentSourceRegistry -- sehingga sources() mengembalikannya
+     * kosong, dan laporan akan menyebut voucher itu tanpa satu pun dokumen
+     * yang pernah ia cairkan. Justru voucher itulah yang paling sering
+     * ditanyakan: dokumen apa yang sempat tertahan di sana.
+     *
+     * Pada voucher yang masih hidup kedua relasi ini mengembalikan himpunan
+     * yang sama persis -- pelepasan hanya terjadi saat ditolak, dibatalkan,
+     * atau dihapus.
+     */
+    public function sourcesRiwayat(): HasMany
+    {
+        return $this->hasMany(OtherPaymentSource::class, 'other_payment_id')
+            ->orderBy('sort_order')
+            ->orderBy('id');
+    }
+
+    /**
      * Rantai approval, terurut sebagaimana ia dijalani.
      *
      * Urutannya step_order lalu id, bukan menurut waktu disetujui: tahap

@@ -7,6 +7,7 @@ use App\Models\Menu;
 use App\Models\MenuSection;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use App\Support\OtherPaymentDisbursementGuard;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use Illuminate\Support\Facades\Schema;
@@ -1608,6 +1609,15 @@ class MenuController extends Controller
             | Izin yang disebut petty_cash.view: satu-satunya yang menjawab
             | "modul ini ada baginya". Tanpa penjaga itu, angka akan muncul di
             | menu yang tidak dimiliki orangnya.
+            |
+            | requires_other_payment SEJAK 22 DESEMBER 2026.
+            |
+            | Uangnya baru bisa diambil setelah PIC menerbitkan Other Payment
+            | atas dokumennya. Tanpa syarat ini angkanya menghitung dokumen
+            | yang tombolnya memang belum ada -- pemiliknya membuka Petty Cash
+            | karena sidebar menjanjikan satu dokumen siap diambil, lalu tidak
+            | menemukan tombolnya. Syarat yang sama persis dengan
+            | PettyCashController::menungguVoucher().
             */
             'petty_cash' => [
                 'table' => 'petty_cashes',
@@ -1624,6 +1634,10 @@ class MenuController extends Controller
                         'status' => 'APPROVED',
                         'own_only' => true,
                         'own_columns' => ['claim_requester_id', 'created_by'],
+                        'requires_other_payment' => [
+                            'document_type' => 'PETTY_CASH',
+                            'switch' => 'other_payment.require_voucher_before_petty_cash_receive',
+                        ],
                     ],
                 ],
             ],
@@ -1720,6 +1734,32 @@ class MenuController extends Controller
             $query->whereRaw(
                 "UPPER(TRIM({$tabel}.finance_status)) = ?",
                 [strtoupper(trim((string) $antrean['finance_status']))],
+            );
+        }
+
+        /*
+        | Vouchernya harus sudah DISETUJUI, bila antreannya menuntutnya.
+        |
+        | Syaratnya dibaca dari OtherPaymentDisbursementGuard, satu rumah
+        | dengan penahan dan bendera tombolnya. Sebelum 22 Des 2026 ia
+        | disalin ke sini sebagai subkueri tersendiri, dan memperketatnya
+        | menjadi APPROVED berarti dua tempat yang salah satunya cukup
+        | terlewat untuk menghasilkan angka badge yang menghitung dokumen
+        | yang tombolnya tidak ada.
+        |
+        | Sakelarnya ikut diperiksa di sini. Antrean yang menuntut voucher
+        | sementara penahannya dimatikan harus menghitung apa adanya --
+        | kalau tidak, angkanya menyembunyikan dokumen yang tombolnya justru
+        | sudah hidup.
+        */
+        $voucher = $antrean['requires_other_payment'] ?? null;
+
+        if (is_array($voucher) && config((string) ($voucher['switch'] ?? ''), true)) {
+            $query->whereIn(
+                "{$tabel}.id",
+                OtherPaymentDisbursementGuard::liveVoucherSourceIds(
+                    (string) ($voucher['document_type'] ?? ''),
+                ),
             );
         }
 

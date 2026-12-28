@@ -505,9 +505,19 @@ return [
                 . 'Uangnya bisa diambil di pemegang kas kecil cabang Anda.',
         ],
 
+        /*
+        | Saldonya BELUM bertambah di sini.
+        |
+        | Sejak 16 Desember 2026 persetujuan top up berhenti pada
+        | "disetujui"; saldo plafon baru terisi ketika Jurnal Umum atas
+        | dokumen ini disetujui penuh. Kalimat lamanya -- "Saldo kas kecil
+        | Anda sudah kembali ke plafon" -- membuat pemegang kas kecil mengira
+        | uangnya sudah ada, lalu menemukan saldonya tidak bergerak.
+        */
         'topup_approved' => [
-            'title' => 'Top Up Disetujui, Saldo Bertambah',
-            'message' => ':number sebesar Rp :amount sudah disetujui :approver. Saldo kas kecil Anda sudah kembali ke plafon.',
+            'title' => 'Top Up Disetujui',
+            'message' => ':number sebesar Rp :amount sudah disetujui :approver. '
+                . 'Saldo kas kecil bertambah setelah Jurnal Umum atas dokumen ini disetujui.',
         ],
 
         'rejected' => [
@@ -574,6 +584,48 @@ return [
         'rejected' => [
             'title' => 'Other Payment Ditolak',
             'message' => ':other_payment_number telah ditolak oleh :rejecter_name.',
+        ],
+
+        'cancelled' => [
+            'title' => 'Other Payment Dibatalkan',
+            'message' => ':other_payment_number dibatalkan oleh :canceller_name, dan dokumennya sudah dicabut dari Accurate.',
+        ],
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Jurnal Umum
+    |--------------------------------------------------------------------------
+    | Lonceng saja, mengikuti Other Payment; Jurnal Umum sengaja tidak punya email.
+    | Kalimatnya menyebut nomor vouchernya, bukan "sebuah dokumen" -- yang membuka
+    | lonceng biasanya sedang mencari satu dokumen tertentu di antara beberapa.
+    |--------------------------------------------------------------------------
+    */
+    'journal_voucher' => [
+        'approval_request' => [
+            'title' => 'Approval Jurnal Umum',
+            'message_with_label' => ':voucher_number menunggu approval Anda pada tahap :step_order (:step_label).',
+            'message_without_label' => ':voucher_number menunggu approval Anda pada tahap :step_order.',
+        ],
+
+        'approval_step_pending' => [
+            'title' => 'Tahap Approval Jurnal Umum Disetujui',
+            'message' => ':voucher_number telah disetujui oleh :approver_name pada tahap :step_order dan masih menunggu approval berikutnya.',
+        ],
+
+        'approval_step_final' => [
+            'title' => 'Jurnal Umum Disetujui',
+            'message' => ':voucher_number telah final disetujui oleh :approver_name.',
+        ],
+
+        'rejected' => [
+            'title' => 'Jurnal Umum Ditolak',
+            'message' => ':voucher_number telah ditolak oleh :rejecter_name.',
+        ],
+
+        'cancelled' => [
+            'title' => 'Jurnal Umum Dibatalkan',
+            'message' => ':voucher_number dibatalkan oleh :canceller_name, dan jurnalnya sudah dicabut dari Accurate.',
         ],
     ],
 

@@ -30,6 +30,13 @@ interface PermissionModuleItem {
   approval_document_label: string | null
   approval_uses_area_matrix: boolean
   approval_uses_transaction_category: boolean
+
+  /*
+  | Alur dibedakan per JENIS DOKUMEN SUMBER. Hanya berarti bagi modul yang
+  | merangkum dokumen lain (Other Payment, Jurnal Umum); daftar jenisnya
+  | hidup di config modul masing-masing, bukan di sini.
+  */
+  approval_uses_source_type: boolean
   permissions_count: number
   active_permissions_count: number
   created_at: string | null
@@ -64,6 +71,13 @@ interface CreateModuleForm {
   approval_document_label: string
   approval_uses_area_matrix: boolean
   approval_uses_transaction_category: boolean
+
+  /*
+  | Alur dibedakan per JENIS DOKUMEN SUMBER. Hanya berarti bagi modul yang
+  | merangkum dokumen lain (Other Payment, Jurnal Umum); daftar jenisnya
+  | hidup di config modul masing-masing, bukan di sini.
+  */
+  approval_uses_source_type: boolean
 }
 
 interface ApprovalSettingsForm {
@@ -71,6 +85,13 @@ interface ApprovalSettingsForm {
   approval_document_label: string
   approval_uses_area_matrix: boolean
   approval_uses_transaction_category: boolean
+
+  /*
+  | Alur dibedakan per JENIS DOKUMEN SUMBER. Hanya berarti bagi modul yang
+  | merangkum dokumen lain (Other Payment, Jurnal Umum); daftar jenisnya
+  | hidup di config modul masing-masing, bukan di sini.
+  */
+  approval_uses_source_type: boolean
 }
 
 interface PermissionForm {
@@ -149,6 +170,7 @@ const createForm = reactive<CreateModuleForm>({
   approval_document_label: '',
   approval_uses_area_matrix: false,
   approval_uses_transaction_category: false,
+  approval_uses_source_type: false,
 })
 
 const createPermissionForm = reactive<PermissionForm>({
@@ -172,6 +194,7 @@ const approvalForm = reactive<ApprovalSettingsForm>({
   approval_document_label: '',
   approval_uses_area_matrix: false,
   approval_uses_transaction_category: false,
+  approval_uses_source_type: false,
 })
 
 const fieldErrors = ref<FieldErrors>({})
@@ -270,6 +293,7 @@ function resetCreateForm() {
   createForm.approval_document_label = ''
   createForm.approval_uses_area_matrix = false
   createForm.approval_uses_transaction_category = false
+  createForm.approval_uses_source_type = false
 
   fieldErrors.value = {}
   createFormRef.value?.resetValidation()
@@ -526,6 +550,9 @@ async function openApprovalDialog() {
   approvalForm.approval_uses_transaction_category
     = Boolean(selectedModule.value.approval_uses_transaction_category)
 
+  approvalForm.approval_uses_source_type
+    = Boolean(selectedModule.value.approval_uses_source_type)
+
   isApprovalDialogOpen.value = true
 
   await nextTick()
@@ -573,6 +600,9 @@ async function submitApprovalSettings() {
         approval_uses_area_matrix: approvalForm.approval_uses_area_matrix,
         approval_uses_transaction_category:
           approvalForm.approval_uses_transaction_category,
+
+        approval_uses_source_type:
+          approvalForm.approval_uses_source_type,
       },
       {
         headers: {
@@ -668,6 +698,7 @@ async function submitCreateModule() {
         approval_document_label: createForm.approval_document_label,
         approval_uses_area_matrix: createForm.approval_uses_area_matrix,
         approval_uses_transaction_category: createForm.approval_uses_transaction_category,
+        approval_uses_source_type: createForm.approval_uses_source_type,
         is_active: false,
       },
       {
@@ -1617,6 +1648,19 @@ onBeforeUnmount(() => {
                   persistent-hint
                 />
               </VCol>
+
+              <VCol
+                cols="12"
+                md="6"
+              >
+                <VSwitch
+                  v-model="createForm.approval_uses_source_type"
+                  :disabled="!createForm.approval_document_type"
+                  label="Pakai Jenis Dokumen Sumber"
+                  hint="Untuk module yang merangkum dokumen lain. Alurnya bisa dibedakan per jenis dokumen sumber."
+                  persistent-hint
+                />
+              </VCol>
             </VRow>
           </VCardText>
 
@@ -1851,6 +1895,15 @@ onBeforeUnmount(() => {
                       color="primary"
                     >
                       Pakai Keterangan Transaksi
+                    </VChip>
+
+                    <VChip
+                      v-if="selectedModule.approval_uses_source_type"
+                      size="small"
+                      variant="tonal"
+                      color="primary"
+                    >
+                      Pakai Jenis Dokumen Sumber
                     </VChip>
                   </div>
                 </div>
@@ -2549,6 +2602,16 @@ onBeforeUnmount(() => {
                   :disabled="!approvalForm.approval_document_type"
                   label="Pakai Keterangan Transaksi"
                   hint="Alurnya bisa dibatasi keterangan transaksi tertentu."
+                  persistent-hint
+                />
+              </VCol>
+
+              <VCol cols="12">
+                <VSwitch
+                  v-model="approvalForm.approval_uses_source_type"
+                  :disabled="!approvalForm.approval_document_type"
+                  label="Pakai Jenis Dokumen Sumber"
+                  hint="Untuk module yang merangkum dokumen lain -- Other Payment dan Jurnal Umum. Dimatikan berarti satu alur berlaku untuk semua jenis sumber."
                   persistent-hint
                 />
               </VCol>

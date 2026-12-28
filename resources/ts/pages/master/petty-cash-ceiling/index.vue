@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import axios from '@axios'
+import TruncatedText from '@/components/common/TruncatedText.vue'
 import {
   closeAlert,
   showConfirmAlert,
@@ -45,10 +46,12 @@ interface CeilingRow {
 }
 
 interface LedgerRow {
+  id: number
   entry_type: string
   amount: number
   balance_after: number
   reference_type: string | null
+  reference_number: string | null
   notes: string | null
   created_by: string | null
   created_at: string | null
@@ -59,7 +62,7 @@ interface Opsi {
   title: string
 }
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 const permissionStore = usePermissionStore()
 
 /*
@@ -82,9 +85,20 @@ const canCreate = computed(() => permissionStore.can('master_petty_cash_ceiling.
 const canUpdate = computed(() => permissionStore.can('master_petty_cash_ceiling.update'))
 const canDelete = computed(() => permissionStore.can('master_petty_cash_ceiling.delete'))
 const canAdjust = computed(() => permissionStore.can('master_petty_cash_ceiling.adjust'))
+const canExport = computed(() => permissionStore.can('master_petty_cash_ceiling.export'))
 
 const rupiah = (nilai: number | null | undefined): string =>
   new Intl.NumberFormat(LOCALE_ANGKA, { maximumFractionDigits: 0 }).format(Number(nilai ?? 0))
+
+const nominalMutasi = (nilai: number): string =>
+  `${nilai < 0 ? '-' : '+'} Rp ${rupiah(Math.abs(nilai))}`
+
+/*
+| Pemformat jumlah baris. Isinya sama dengan rupiah() -- keduanya memisahkan
+| ribuan tanpa desimal -- tapi namanya dipisah supaya jumlah mutasi tidak
+| terbaca sebagai nominal uang oleh yang membaca kodenya nanti.
+*/
+const angka = (nilai: number): string => rupiah(nilai)
 
 const waktu = (nilai: string | null): string => {
   if (!nilai)
@@ -348,20 +362,92 @@ const ledgerLoading = ref(false)
 const ledgerRows = ref<LedgerRow[]>([])
 const ledgerFor = ref<CeilingRow | null>(null)
 
-const openLedger = async (row: CeilingRow): Promise<void> => {
-  ledgerFor.value = row
-  ledgerRows.value = []
-  ledgerDialog.value = true
+/*
+| Paginasi buku mutasi. Bawaannya 5 baris; halamannya dihitung server.
+| Lihat keterangan panjangnya di PettyCashBalancePanel.vue -- kedua layar
+| membaca endpoint yang sama dan harus berperilaku sama.
+*/
+const ledgerPage = ref(1)
+const ledgerPerPage = ref<number | 'ALL'>(5)
+const ledgerTotal = ref(0)
+const ledgerLastPage = ref(1)
+const ledgerFrom = ref(0)
+const ledgerTo = ref(0)
+const ledgerJenis = ref<string | null>(null)
+
+const BATAS_SEMUA = 1000
+
+const PILIHAN_PER_HALAMAN = [5, 10, 25, 50, 100]
+
+const ledgerPerPageOptions = computed(() => [
+  ...PILIHAN_PER_HALAMAN.map(n => ({ value: n, title: String(n) })),
+  { value: 'ALL' as const, title: t('pettyCash.ceiling.ledger.allRows') },
+])
+
+/*
+| Daftar jenis mutasi yang ditawarkan saringannya. Tetap, bukan dikumpulkan
+| dari baris yang sedang terlihat: jenis yang kebetulan tidak muncul di lima
+| baris pertama tetap harus bisa dipilih tanpa membuka halaman berikutnya.
+*/
+const JENIS_MUTASI = ['OPENING', 'TOPUP', 'DISBURSEMENT', 'REVERSAL', 'ADJUSTMENT']
+
+const jenisOptions = computed(() =>
+  JENIS_MUTASI.map(kode => ({ value: kode, title: jenisMutasi(kode) })),
+)
+
+const ledgerSummary = computed(() => t('pettyCash.ceiling.ledger.showing', {
+  from: ledgerTotal.value === 0 ? 0 : ledgerFrom.value,
+  to: ledgerTotal.value === 0 ? 0 : ledgerTo.value,
+  total: ledgerTotal.value,
+}))
+
+/*
+| Saringan yang sedang aktif, dirangkai jadi parameter permintaan.
+|
+| Diangkat dari muatLedger() supaya export memakai penyaring yang SAMA, bukan
+| salinannya: dua salinan akan berpisah jalan pada suntingan berikutnya, dan
+| selisihnya muncul sebagai berkas yang isinya tidak sama dengan yang terlihat
+| di layar -- tanpa galat apa pun yang menunjukkannya.
+|
+| Halamannya sengaja TIDAK di sini: export tidak berhalaman.
+*/
+const penyaringMutasi = (): Record<string, unknown> => ({
+  entry_type: ledgerJenis.value || undefined,
+})
+
+const muatLedger = async (): Promise<void> => {
+  const plafon = ledgerFor.value
+
+  if (!plafon)
+    return
+
   ledgerLoading.value = true
 
   try {
-    const response = await axios.get(`${ENDPOINT}/${row.public_id}/ledger`, {
+    const response = await axios.get(`${ENDPOINT}/${plafon.public_id}/ledger`, {
       headers: { Accept: 'application/json' },
+      params: {
+        page: ledgerPage.value,
+        per_page: ledgerPerPage.value === 'ALL'
+          ? Math.max(1, Math.min(ledgerTotal.value || BATAS_SEMUA, BATAS_SEMUA))
+          : ledgerPerPage.value,
+        ...penyaringMutasi(),
+      },
     })
 
-    ledgerRows.value = response.data?.data?.data ?? []
+    const halaman = response.data?.data ?? {}
+
+    ledgerRows.value = halaman.data ?? []
+    ledgerFrom.value = Number(halaman.from ?? 0)
+    ledgerTo.value = Number(halaman.to ?? 0)
+    ledgerTotal.value = Number(halaman.total ?? 0)
+    ledgerLastPage.value = Math.max(1, Number(halaman.last_page ?? 1))
   }
   catch (error: unknown) {
+    ledgerRows.value = []
+    ledgerTotal.value = 0
+    ledgerLastPage.value = 1
+
     showErrorToast({
       title: t('common.alert.error'),
       text: getApiErrorMessage(error, t('pettyCash.ceiling.loadFailed')),
@@ -372,7 +458,127 @@ const openLedger = async (row: CeilingRow): Promise<void> => {
   }
 }
 
-const jenisMutasi = (kode: string): string => {
+const openLedger = async (row: CeilingRow): Promise<void> => {
+  ledgerFor.value = row
+  ledgerRows.value = []
+  ledgerJenis.value = null
+  ledgerFrom.value = 0
+  ledgerTo.value = 0
+  ledgerTotal.value = 0
+  ledgerLastPage.value = 1
+  ledgerPage.value = 1
+  ledgerPerPage.value = 5
+  ledgerDialog.value = true
+
+  await muatLedger()
+}
+
+watch(ledgerPerPage, () => {
+  ledgerPage.value = 1
+  muatLedger()
+})
+
+watch(ledgerPage, () => {
+  muatLedger()
+})
+
+/*
+| Mengganti saringan WAJIB mengembalikan ke halaman 1: halaman 4 dari hasil
+| lama hampir selalu kosong pada hasil yang baru, dan yang membacanya akan
+| mengira mutasinya hilang.
+*/
+const gantiSaringanLedger = (): void => {
+  ledgerPage.value = 1
+  muatLedger()
+}
+
+/*
+|--------------------------------------------------------------------------
+| Export Excel buku mutasi
+|--------------------------------------------------------------------------
+| Satu plafon per berkas, dan penyaring yang dikirim SAMA PERSIS dengan yang
+| sedang dipakai layarnya -- penyaringMutasi() itu juga, bukan salinannya.
+| Halamannya sengaja tidak ikut: berkasnya memuat seluruh mutasi yang lolos
+| saringan, bukan lima baris yang kebetulan sedang terlihat.
+|--------------------------------------------------------------------------
+*/
+const sedangExport = ref(false)
+
+const exportLedger = async (): Promise<void> => {
+  const plafon = ledgerFor.value
+
+  if (!plafon || sedangExport.value)
+    return
+
+  const konfirmasi = await showConfirmAlert({
+    title: t('pettyCash.ceiling.ledger.export.confirmTitle'),
+    text: t('pettyCash.ceiling.ledger.export.confirmText', { branch: plafon.branch ?? '-' }),
+    confirmButtonText: t('pettyCash.ceiling.ledger.export.button'),
+    cancelButtonText: t('common.actions.cancel'),
+  })
+
+  if (!konfirmasi?.isConfirmed)
+    return
+
+  sedangExport.value = true
+
+  try {
+    showLoadingAlert(
+      t('pettyCash.ceiling.ledger.export.loading'),
+      t('common.alert.pleaseWait'),
+    )
+
+    const response = await axios.get(`${ENDPOINT}/${plafon.public_id}/ledger-export`, {
+      params: {
+        lang: locale.value === 'en' ? 'en' : 'id',
+        ...penyaringMutasi(),
+      },
+      responseType: 'blob',
+    })
+
+    /*
+    | Nama berkas diambil dari header Content-Disposition supaya mengikuti
+    | penamaan server, termasuk cap waktunya.
+    */
+    const disposition = String(response.headers?.['content-disposition'] ?? '')
+    const cocok = disposition.match(/filename="?([^";]+)"?/i)
+
+    const namaBerkas = cocok?.[1]
+      ? decodeURIComponent(cocok[1].trim())
+      : 'Buku_Mutasi_Kas_Kecil.xlsx'
+
+    const urlBlob = window.URL.createObjectURL(new Blob([response.data]))
+    const tautan = document.createElement('a')
+
+    tautan.href = urlBlob
+    tautan.setAttribute('download', namaBerkas)
+    document.body.appendChild(tautan)
+    tautan.click()
+    tautan.remove()
+
+    window.URL.revokeObjectURL(urlBlob)
+
+    closeAlert()
+
+    showSuccessToast({
+      title: t('common.alert.success'),
+      text: t('pettyCash.ceiling.ledger.export.success'),
+    })
+  }
+  catch (error: unknown) {
+    closeAlert()
+
+    showErrorToast({
+      title: t('common.alert.error'),
+      text: t('pettyCash.ceiling.ledger.export.failed'),
+    })
+  }
+  finally {
+    sedangExport.value = false
+  }
+}
+
+function jenisMutasi(kode: string): string {
   const kunci = `pettyCash.ceiling.ledger.types.${kode}`
   const hasil = t(kunci)
 
@@ -467,7 +673,7 @@ onMounted(async () => {
 
 <template>
   <div>
-    <VCard v-if="!canView">
+    <VCard v-if="permissionStore.isLoaded && !canView">
       <VCardText class="text-center py-12">
         <VIcon
           icon="tabler-lock"
@@ -869,94 +1075,277 @@ onMounted(async () => {
       >
         <VCard>
           <VCardItem class="pc-header">
+            <template #prepend>
+              <VAvatar
+                rounded
+                size="42"
+                variant="tonal"
+                color="primary"
+              >
+                <VIcon
+                  size="24"
+                  icon="tabler-history"
+                />
+              </VAvatar>
+            </template>
+
             <VCardTitle>
               {{ t('pettyCash.ceiling.ledger.title') }} — {{ ledgerFor?.branch ?? '-' }}
             </VCardTitle>
 
             <VCardSubtitle>{{ t('pettyCash.ceiling.ledger.subtitle') }}</VCardSubtitle>
+
+            <template #append>
+              <VBtn
+                icon
+                size="small"
+                variant="text"
+                color="default"
+                @click="ledgerDialog = false"
+              >
+                <VIcon icon="tabler-x" />
+              </VBtn>
+            </template>
           </VCardItem>
 
           <VDivider />
 
           <VCardText>
-            <VProgressLinear
-              v-if="ledgerLoading"
-              indeterminate
-              color="primary"
-              class="mb-4"
-            />
+            <!--
+              Tiga angka yang selalu ditanyakan berbarengan dengan bukunya:
+              batasnya berapa, tinggal berapa, dan barisnya ada berapa.
+              Plafon dan saldo dibaca dari baris yang diklik, bukan dari
+              jawaban buku mutasinya -- keduanya angka milik plafon, dan
+              memuatnya ulang hanya menimbulkan dua sumber untuk satu angka.
+            -->
+            <div class="d-flex flex-wrap align-center gap-4 mb-4">
+              <div
+                v-if="ledgerFor"
+                class="pc-ledger__ringkas"
+              >
+                <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                  <VIcon
+                    icon="tabler-target"
+                    size="14"
+                  />
+
+                  {{ t('pettyCash.ceiling.columns.ceiling') }}
+                </span>
+
+                <strong>Rp {{ rupiah(ledgerFor.ceiling_amount) }}</strong>
+              </div>
+
+              <div
+                v-if="ledgerFor"
+                class="pc-ledger__ringkas"
+              >
+                <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                  <VIcon
+                    icon="tabler-wallet"
+                    size="14"
+                  />
+
+                  {{ t('pettyCash.ceiling.columns.balance') }}
+                </span>
+
+                <strong>Rp {{ rupiah(ledgerFor.balance) }}</strong>
+              </div>
+
+              <div class="pc-ledger__ringkas">
+                <span class="text-caption text-medium-emphasis d-flex align-center gap-1">
+                  <VIcon
+                    icon="tabler-list-numbers"
+                    size="14"
+                  />
+
+                  {{ t('pettyCash.ceiling.ledger.rowCount') }}
+                </span>
+
+                <strong>{{ angka(ledgerTotal) }}</strong>
+              </div>
+
+              <VSpacer />
+
+              <VSelect
+                v-model="ledgerJenis"
+                density="compact"
+                clearable
+                hide-details
+                style="max-inline-size: 240px;"
+                prepend-inner-icon="tabler-filter"
+                :items="jenisOptions"
+                :label="t('pettyCash.ceiling.ledger.columns.type')"
+                @update:model-value="gantiSaringanLedger"
+              />
+            </div>
+
+            <div class="dt-bilah-muat mb-2">
+              <VProgressLinear
+                v-if="ledgerLoading"
+                indeterminate
+                rounded
+                height="4"
+                color="primary"
+              />
+            </div>
 
             <div
               v-if="!ledgerLoading && ledgerRows.length === 0"
               class="text-center py-8 text-medium-emphasis"
             >
-              {{ t('pettyCash.ceiling.ledger.empty') }}
+              <VIcon
+                icon="tabler-book-off"
+                size="32"
+                class="mb-2 d-block mx-auto"
+              />
+
+              {{
+                ledgerJenis
+                  ? t('pettyCash.ceiling.ledger.emptyFiltered')
+                  : t('pettyCash.ceiling.ledger.empty')
+              }}
             </div>
 
             <VTable
               v-else
-              density="compact"
+              class="dt-tabel pc-mutasi"
             >
+              <colgroup>
+                <col style="inline-size: 3.5rem;">
+                <col style="inline-size: 20%;">
+                <col>
+                <col style="inline-size: 17%;">
+                <col style="inline-size: 17%;">
+              </colgroup>
+
               <thead>
                 <tr>
+                  <th class="dt-no">
+                    {{ t('pettyCash.topup.columns.index') }}
+                  </th>
                   <th>{{ t('pettyCash.ceiling.ledger.columns.date') }}</th>
-                  <th>{{ t('pettyCash.ceiling.ledger.columns.type') }}</th>
+                  <th>{{ t('pettyCash.ceiling.ledger.columns.document') }}</th>
                   <th class="text-end">
                     {{ t('pettyCash.ceiling.ledger.columns.amount') }}
                   </th>
                   <th class="text-end">
                     {{ t('pettyCash.ceiling.ledger.columns.balance') }}
                   </th>
-                  <th>{{ t('pettyCash.ceiling.ledger.columns.notes') }}</th>
-                  <th>{{ t('pettyCash.ceiling.ledger.columns.by') }}</th>
                 </tr>
               </thead>
 
               <tbody>
                 <tr
                   v-for="(m, i) in ledgerRows"
-                  :key="i"
+                  :key="m.id"
                 >
-                  <td class="text-no-wrap">
-                    {{ waktu(m.created_at) }}
+                  <td class="dt-no text-medium-emphasis">
+                    {{ Math.max(ledgerFrom, 1) + i }}
                   </td>
 
-                  <td>
-                    <VChip
-                      size="small"
-                      variant="tonal"
-                      :color="m.amount < 0 ? 'error' : 'success'"
-                    >
-                      {{ jenisMutasi(m.entry_type) }}
-                    </VChip>
+                  <td class="dt-kiri">
+                    <div class="text-no-wrap">
+                      {{ waktu(m.created_at) }}
+                    </div>
+
+                    <TruncatedText
+                      class="text-caption text-medium-emphasis"
+                      :text="m.created_by ?? '-'"
+                    />
+                  </td>
+
+                  <td class="dt-nomor">
+                    <TruncatedText
+                      class="font-weight-medium"
+                      :text="m.reference_number ?? '-'"
+                    />
+
+                    <div class="pc-mutasi__ket text-caption">
+                      <span
+                        class="pc-mutasi__jenis"
+                        :class="m.amount < 0 ? 'text-error' : 'text-success'"
+                      >
+                        {{ jenisMutasi(m.entry_type) }}
+                      </span>
+
+                      <template v-if="m.notes">
+                        <span class="text-disabled">·</span>
+
+                        <TruncatedText
+                          class="text-medium-emphasis"
+                          :text="m.notes"
+                        />
+                      </template>
+                    </div>
                   </td>
 
                   <td
-                    class="text-end"
+                    class="dt-status text-end font-weight-medium"
                     :class="m.amount < 0 ? 'text-error' : 'text-success'"
                   >
-                    {{ m.amount < 0 ? '-' : '+' }}{{ rupiah(Math.abs(m.amount)) }}
+                    {{ nominalMutasi(m.amount) }}
                   </td>
 
-                  <td class="text-end font-weight-medium">
-                    {{ rupiah(m.balance_after) }}
-                  </td>
+                  <td class="dt-kanan">
+                    <div>Rp {{ rupiah(m.balance_after) }}</div>
 
-                  <td class="text-body-2">
-                    {{ m.notes ?? '-' }}
-                  </td>
-
-                  <td class="text-body-2">
-                    {{ m.created_by ?? '-' }}
+                    <div class="text-caption text-medium-emphasis d-md-none">
+                      {{ t('pettyCash.ceiling.ledger.columns.balance') }}
+                    </div>
                   </td>
                 </tr>
               </tbody>
             </VTable>
+
+            <div
+              v-if="ledgerTotal > 0"
+              class="pc-ledger__kaki d-flex align-center flex-wrap justify-space-between gap-4 mt-4"
+            >
+              <div class="d-flex align-center gap-3">
+                <span class="text-body-2 text-medium-emphasis">
+                  {{ ledgerSummary }}
+                </span>
+
+                <VSelect
+                  v-model="ledgerPerPage"
+                  density="compact"
+                  variant="outlined"
+                  hide-details
+                  style="inline-size: 7.5rem;"
+                  :items="ledgerPerPageOptions"
+                />
+              </div>
+
+              <VPagination
+                v-if="ledgerLastPage > 1"
+                v-model="ledgerPage"
+                :length="ledgerLastPage"
+                :total-visible="5"
+                density="comfortable"
+              />
+            </div>
           </VCardText>
 
           <VDivider />
 
           <VCardActions>
+            <!--
+              Tombol mengikuti izin export tersendiri. Isi berkasnya persis
+              yang sedang terlihat: saringan jenis ikut, halamannya tidak.
+            -->
+            <VBtn
+              v-if="canExport"
+              variant="tonal"
+              color="success"
+              class="text-none"
+              prepend-icon="tabler-file-spreadsheet"
+              :loading="sedangExport"
+              :disabled="sedangExport || ledgerTotal === 0"
+              @click="exportLedger"
+            >
+              {{ t('pettyCash.ceiling.ledger.export.button') }}
+            </VBtn>
+
             <VSpacer />
 
             <VBtn
@@ -1067,5 +1456,47 @@ onMounted(async () => {
   flex: 1 1 320px;
   min-inline-size: 0;
   max-inline-size: 760px;
+}
+
+/*
+ * Garisnya membuat kaki terbaca sebagai kaki. Tanpanya, ringkasan dan nomor
+ * halaman mengambang begitu saja di bawah baris terakhir tabel.
+ */
+/*
+| Kotak berbingkai, bukan teks telanjang: ketiga angka ini berdiri sebagai
+| ringkasan di atas tabelnya, dan tanpa bingkai ia terbaca sebagai baris
+| pertama tabel yang kebetulan tidak punya kolom.
+*/
+.pc-ledger__ringkas {
+  display: flex;
+  flex-direction: column;
+  padding: 0.5rem 0.75rem;
+  border: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+  border-radius: 6px;
+  line-height: 1.3;
+}
+
+.pc-ledger__kaki {
+  padding-block-start: 0.75rem;
+  border-block-start: 1px solid rgba(var(--v-border-color), var(--v-border-opacity));
+}
+/*
+| Buku mutasi memakai tabel bersama (_daftar-tabel.scss): lima kolom, baris
+| seragam, kartu di ponsel. Jenis dan keterangan turun menjadi keterangan
+| kecil di bawah nomor dokumen; keterangan yang panjang dipotong elipsis dan
+| tampil utuh di tooltip -- kalimatnya tetap terbaca seluruhnya, hanya tidak
+| lagi membuat satu baris setinggi tiga.
+*/
+.pc-mutasi__ket {
+  display: flex;
+  overflow: hidden;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.pc-mutasi__jenis {
+  flex: 0 0 auto;
+  font-weight: 500;
 }
 </style>

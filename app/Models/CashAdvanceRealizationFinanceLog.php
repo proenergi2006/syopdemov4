@@ -30,6 +30,20 @@ class CashAdvanceRealizationFinanceLog extends Model
     /** Penerimaannya ditarik kembali. */
     public const EVENT_UNRECEIVED = 'UNRECEIVED';
 
+    /*
+    | Finance mengembalikannya ke pemohon untuk diperbaiki.
+    |
+    | Dipisah dari UNRECEIVED walau pengembalian dari "sedang diperiksa" ikut
+    | menarik penerimaan berkasnya: yang dibaca riwayat ini adalah kenapa
+    | dokumennya mundur, dan "dikembalikan untuk diperbaiki" menjawabnya,
+    | sedangkan "penerimaan dibatalkan" hanya menjawab apa yang terjadi pada
+    | kolomnya.
+    */
+    public const EVENT_RETURNED_FOR_REVISION = 'RETURNED_FOR_REVISION';
+
+    /** Pemohon mengajukan ulang perbaikannya -- langsung kembali ke Finance. */
+    public const EVENT_REVISION_RESUBMITTED = 'REVISION_RESUBMITTED';
+
     /** Pemohon menyatakan sisa dananya sudah dikembalikan. */
     public const EVENT_RETURN_DECLARED = 'RETURN_DECLARED';
 
